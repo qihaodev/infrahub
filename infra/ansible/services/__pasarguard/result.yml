@@ -1,0 +1,8 @@
+- name: Report instance completion
+  ansible.builtin.copy:
+    content: "{{ {'host': inventory_hostname} | to_json }}"
+    dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+    mode: '0600'
+  delegate_to: localhost
+  become: false
+  changed_when: false

@@ -1,0 +1,6 @@
+project: /opt/infrahub/{{ infrahub_service }}
+container: infrahub-{{ infrahub_service }}
+store: /var/backups/infrahub/{{ infrahub_service }}
+frp_instance: '{{ infrahub_service }}@{{ inventory_hostname }}'
+frp_server: '{{ infrahub_dependencies.server }}'
+frp_reference: "{{ frp_server.service + '@' + frp_server.target if component == 'frpc' else '-' }}"

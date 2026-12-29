@@ -1,0 +1,52 @@
+- name: Deploy PasarGuard Panel
+  hosts: targets
+  gather_facts: false
+  become: true
+  vars_files: [../__pasarguard/config.yml]
+  vars:
+    component: panel
+  tasks:
+    - ansible.builtin.import_tasks: ../__pasarguard/prepare.yml
+    - name: Publish new Panel storage with its pending setup marker
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: 'panel.py create {{ project }}'
+      when: not existing.stat.exists
+    - ansible.builtin.import_tasks: ../__pasarguard/start.yml
+    - name: Wait for the native API
+      ansible.builtin.uri:
+        url: http://127.0.0.1:{{ infrahub_config.panel_port }}/health
+        use_proxy: false
+        follow_redirects: none
+      register: health
+      until: health.status == 200
+      retries: 45
+      delay: 2
+    - name: Complete pending Owner setup and verify restricted API access
+      ansible.builtin.command:
+        argv:
+          [
+            python3,
+            '{{ project }}/panel.py',
+            initialize,
+            '{{ infrahub_service }}',
+            '{{ infrahub_config.panel_port }}',
+            '{{ infrahub_config.owner_username }}',
+          ]
+      no_log: true
+      diff: false
+      register: setup_result
+      changed_when: setup_result.stdout == 'initialized'
+      failed_when: setup_result.rc not in [0, 42]
+    - name: Report interrupted key delivery without exposing credentials
+      ansible.builtin.fail:
+        msg: >-
+          Panel already has an infrahub API key but machine.key is missing.
+          Inspect the automation account as Owner. Restore the matching backup or
+          resolve the key conflict manually before retrying. No key was replaced.
+      when: setup_result.rc == 42
+    - name: Explain first login
+      ansible.builtin.debug:
+        msg: 'On {{ inventory_hostname }}, use sudo cat {{ project }}/owner.json for first login. Change the password and remove the file.'
+      when: setup_result is changed
+    - ansible.builtin.import_tasks: ../__pasarguard/result.yml

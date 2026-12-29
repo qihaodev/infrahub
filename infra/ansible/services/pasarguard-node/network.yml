@@ -1,0 +1,15 @@
+- name: Never publish the container management listener as a proxy
+  ansible.builtin.assert:
+    that: infrahub_config.proxy_port | default(0) | int != 62050
+    fail_msg: 'proxy_port 62050 is reserved for Node management.'
+- name: Ensure Node identity and network tools are available
+  ansible.builtin.apt:
+    name: [openssl, iproute2]
+    state: present
+- name: Discover the default IPv4 address for a remote Panel
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', network]
+  when: infrahub_dependencies.panel.target != inventory_hostname
+- name: Determine Node management listener
+  ansible.builtin.set_fact:
+    node_management_address: "{{ '127.0.0.1' if infrahub_dependencies.panel.target == inventory_hostname else ansible_facts.default_ipv4.address }}"

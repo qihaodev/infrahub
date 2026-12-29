@@ -1,0 +1,22 @@
+---
+- name: Persist the service name and published ports for Compose
+  ansible.builtin.copy:
+    content: |
+      INFRAHUB_SERVICE={{ infrahub_service }}
+      PANEL_PORT={{ infrahub_config.panel_port }}
+      PROXY_PORT={{ infrahub_config.proxy_port }}
+    dest: '{{ project_dir }}/.env'
+    owner: root
+    group: root
+    mode: '0600'
+  register: ports
+
+- name: Validate the candidate with the target Compose before replacing the active file
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/compose.yml'
+    dest: '{{ project_dir }}/compose.yml'
+    owner: root
+    group: root
+    mode: '0600'
+    validate: 'docker compose --project-directory {{ project_dir }} -f %s config --quiet'
+  register: definition

@@ -1,0 +1,10 @@
+- name: Atomically install the validated project and retain any previous project
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: >-
+      ../../backup/cutover.py publish {{ project | quote }} {{ (staging.path + '/instance') | quote }}
+      {% if destination.stat.exists %}{{ retention.stdout | trim | quote }} {{ destination.stat.inode }}{% endif %}
+- ansible.builtin.import_tasks: retained.yml
+  vars:
+    retained_project: '{{ retention.stdout | trim }}'
+  when: destination.stat.exists

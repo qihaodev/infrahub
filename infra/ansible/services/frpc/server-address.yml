@@ -1,0 +1,18 @@
+- name: Discover the gateway's default IPv4 address
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', network]
+    filter: ansible_default_ipv4
+  delegate_to: '{{ frp_server.target }}'
+  delegate_facts: true
+  register: gateway_network
+  when: frp_server.config.server_addr is not defined and frp_server.target != inventory_hostname
+- name: Resolve the client endpoint before changing the tunnel
+  ansible.builtin.set_fact:
+    frp_server_address: >-
+      {{ frp_server.config.server_addr if frp_server.config.server_addr is defined
+         else '127.0.0.1' if frp_server.target == inventory_hostname
+         else gateway_network.ansible_facts.ansible_default_ipv4.address | default('') }}
+- name: Require a usable gateway address
+  ansible.builtin.assert:
+    that: frp_server_address | length > 0
+    fail_msg: 'No default IPv4 address on {{ frp_server.target }}. Set {{ frp_server.service }}.config.server_addr explicitly.'

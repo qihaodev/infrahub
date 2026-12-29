@@ -1,0 +1,85 @@
+---
+- name: Restore a validated 3x-ui instance
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files: [config.yml]
+  vars:
+    panel_image: "{{ (lookup('ansible.builtin.file', playbook_dir + '/compose.yml') | from_yaml).services['x-ui'].image }}"
+  tasks:
+    - ansible.builtin.import_tasks: tasks/validate-config.yml
+    - ansible.builtin.import_tasks: tasks/restore-target.yml
+
+    - name: Ensure the service parent directory exists
+      ansible.builtin.file:
+        path: '{{ project | dirname }}'
+        state: directory
+
+    - name: Allocate private staging on the service filesystem
+      ansible.builtin.tempfile:
+        path: '{{ project | dirname }}'
+        state: directory
+        prefix: '.restore-{{ infrahub_service }}-'
+      register: staging
+
+    - name: Prepare and install the selected archive
+      block:
+        - name: Upload local archive and sidecar
+          ansible.builtin.copy:
+            src: '{{ infrahub_file }}{{ item }}'
+            dest: '{{ staging.path }}/backup.tar.gz{{ item }}'
+            mode: '0600'
+          loop: ['', '.sha256']
+          when: infrahub_file is defined
+
+        - name: Validate archive, manifest and SQLite into private staging
+          ansible.builtin.script:
+            cmd: 'scripts/archive.py restore {{ archive | quote }} {{ (archive + ".sha256") | quote }} {{ (staging.path + "/instance") | quote }} {{ panel_image | quote }}'
+            executable: /usr/bin/python3
+          vars:
+            archive: "{{ (staging.path if infrahub_file is defined else store + '/' + infrahub_snapshot) + '/backup.tar.gz' }}"
+
+          register: validated
+        - name: Report source and destination
+          ansible.builtin.debug:
+            msg: 'Restoring {{ validated.stdout | trim }} to {{ infrahub_service }}@{{ inventory_hostname }}'
+        - ansible.builtin.import_tasks: tasks/compose.yml
+          vars:
+            project_dir: '{{ staging.path }}/instance'
+        - ansible.builtin.import_tasks: tasks/image.yml
+        - ansible.builtin.import_tasks: tasks/restore-target.yml
+
+        - name: Inspect the current project before cutover
+          ansible.builtin.stat:
+            path: '{{ project }}'
+          register: destination
+
+        - name: Refuse to stop x-ui when its project cannot be preserved
+          ansible.builtin.assert:
+            that: active_panels | length == 0 or destination.stat.isdir | default(false)
+            fail_msg: Active x-ui service found but the expected project directory is missing; nothing stopped.
+
+        - name: Preserve extra files when filling an existing project without replacing data
+          when: destination.stat.exists and not (infrahub_replace | default(false) | bool)
+          ansible.builtin.script:
+            cmd: 'scripts/archive.py preserve {{ project | quote }} {{ staging.path }}/instance'
+            executable: /usr/bin/python3
+
+        - ansible.builtin.import_tasks: ../../backup/reserve.yml
+          when: destination.stat.exists
+
+        - name: Stop managed x-ui containers without deleting volumes
+          ansible.builtin.command:
+            argv: [docker, stop, '{{ item }}']
+          loop: '{{ active_panels }}'
+          when: infrahub_replace | default(false) | bool
+
+        - ansible.builtin.import_tasks: ../../backup/publish.yml
+      always:
+        - name: Remove private archive staging directory
+          ansible.builtin.file:
+            path: '{{ staging.path }}'
+            state: absent
+
+- name: Start and verify the restored service using its deployment definition
+  ansible.builtin.import_playbook: deploy.yml

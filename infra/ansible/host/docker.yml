@@ -1,0 +1,110 @@
+---
+# 幂等准备 Docker Engine 与 Compose：已经能用的机器不碰 apt 源、不重装、不重启 daemon。
+# 只在缺失时安装，且装的是 Docker 官方仓库的包——与操作者既有的 docker-ce 安装保持一致。
+- name: Prepare Python and Docker
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Check for system Python
+      ansible.builtin.raw: test -x /usr/bin/python3
+      register: system_python
+      failed_when: system_python.rc not in [0, 1]
+      changed_when: false
+
+    - name: Install Python for Ansible on minimal images
+      ansible.builtin.raw: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3
+      when: system_python.rc == 1
+      register: python_install
+      changed_when: true
+
+    - name: Gather platform facts now that Python is available
+      ansible.builtin.setup:
+
+    - name: Read the Docker CLI version
+      ansible.builtin.command:
+        argv: [docker, --version]
+      register: docker_cli
+      changed_when: false
+      failed_when: false
+
+    - name: Read the Compose plugin version
+      ansible.builtin.command:
+        argv: [docker, compose, version, --short]
+      register: compose_plugin
+      changed_when: false
+      failed_when: false
+
+    # 发行版自带的 docker.io 与 docker-ce 互斥，替换会改变操作者已有选择，因此只在缺失时安装。
+    - name: Install Docker Engine and the Compose plugin
+      when: docker_cli.rc != 0 or compose_plugin.rc != 0
+      block:
+        - name: Install the packages the Docker repository needs
+          ansible.builtin.apt:
+            name:
+              - ca-certificates
+              - python3-debian
+            state: present
+            update_cache: true
+            cache_valid_time: 3600
+
+        - name: Add the Docker apt repository
+          ansible.builtin.deb822_repository:
+            name: docker
+            types: [deb]
+            uris: 'https://download.docker.com/linux/{{ ansible_facts.distribution | lower }}'
+            suites: ['{{ ansible_facts.distribution_release }}']
+            components: [stable]
+            signed_by: 'https://download.docker.com/linux/{{ ansible_facts.distribution | lower }}/gpg'
+            enabled: true
+          register: docker_repository
+
+        - name: Install Docker Engine and the Compose plugin
+          ansible.builtin.apt:
+            name:
+              - docker-ce
+              - docker-ce-cli
+              - containerd.io
+              - docker-buildx-plugin
+              - docker-compose-plugin
+            state: present
+            update_cache: '{{ docker_repository.changed }}'
+          register: docker_packages
+
+    - name: Start Docker and enable it at boot
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+      register: docker_service
+
+    # 刚装完的 daemon 可能还没接受连接，重试而不是立刻判定失败。
+    - name: Wait for the Docker daemon
+      ansible.builtin.command:
+        argv: [docker, info, --format, '{{ "{{" }}.ServerVersion{{ "}}" }}']
+      register: docker_daemon
+      changed_when: false
+      retries: 10
+      delay: 1
+      until: docker_daemon.rc == 0
+
+    - name: Verify the Compose plugin
+      ansible.builtin.command:
+        argv: [docker, compose, version, --short]
+      changed_when: false
+
+    - name: Hand this stage's result back to infra
+      ansible.builtin.copy:
+        content: "{{ result | to_nice_json }}\n"
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0644'
+      delegate_to: localhost
+      become: false
+      # 回传用的是控制端临时文件，不是远端状态，所以不计入 changed：
+      # PLAY RECAP 里的 changed 数量就等于本次真正写过的机器数。
+      changed_when: false
+      vars:
+        # 安装任务所在的 block 被跳过时不会留下注册变量，因此用 is defined 判空。
+        result:
+          host: '{{ inventory_hostname }}'
+          changed: '{{ (python_install is changed) or (docker_packages is defined and docker_packages is changed) or (docker_service is changed) }}'

@@ -1,0 +1,18 @@
+---
+- name: Check the restore destination before selecting a backup
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files: [config.yml]
+  tasks:
+    - ansible.builtin.import_tasks: tasks/validate-config.yml
+    - ansible.builtin.import_tasks: tasks/restore-target.yml
+
+    - name: Report destination check to the controller
+      ansible.builtin.copy:
+        content: '{{ {"host": inventory_hostname} | to_json }}'
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0644'
+      delegate_to: localhost
+      become: false
+      changed_when: false

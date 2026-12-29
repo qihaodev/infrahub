@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../.cache/schemas/infra.schema.json
+
+# 修改邮箱，在 ssh_config 配置 vps-1、vps-2，仓库根目录运行 pnpm infra deploy。
+# 两台 Agent 主动连接 Hub；跨机仅允许 vps-2 访问 vps-1 默认路由 IPv4 的 TCP 8091。
+# 本地访问：ssh -F infra/ssh_config -N -L 8090:127.0.0.1:8090 vps-1，再打开 http://127.0.0.1:8090。
+# 初始凭据在 vps-1 的 /opt/infrahub/beszel-hub/data/owner.json，两个账户都改密后删除该文件。
+services: # 必填：声明服务；use 必填，指定实现。
+  beszel-hub:
+    use: beszel-hub
+    config: # 必填：首次部署后分别修改 Beszel 管理员和 PocketBase 超级用户的初始密码。
+      owner_email: owner@example.com # 必填，管理员邮箱；infrahub@mock.test 为保留地址。
+      app_port: 8090 # 可选，默认 8090；Web 仅监听 vps-1 回环地址。
+      # app_url: https://metrics.example.com # 可选，浏览器链接地址，默认 http://127.0.0.1:<app_port>。
+      agent_port: 8091 # 可选，默认 8091；自动部署的 .tls-proxy 仅开放 /api/beszel/agent-connect。
+      # 若两台 Agent 均可访问并信任外部 HTTPS 入口，删除 agent_port 并启用 hub_url。两个 URL 均不带路径或尾斜杠。
+      # hub_url: https://metrics.example.com # 可选，Agent 连接地址；指定后停用默认的内置网关。
+
+  beszel-agent:
+    # Agent 直接挂载 Docker Socket；只读挂载不限制 Docker API 权限，须信任 Agent。
+    use: beszel-agent # 无配置参数，每台主机各部署一个实例。
+
+targets: # 必填：按 SSH 别名部署实例。每个 Agent 都必须用 hub 指定「服务名@主机别名」。
+  vps-1:
+    - beszel-hub
+    - beszel-agent:
+        hub: beszel-hub@vps-1
+  vps-2:
+    - beszel-agent:
+        hub: beszel-hub@vps-1

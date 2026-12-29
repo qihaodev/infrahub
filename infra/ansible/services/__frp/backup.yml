@@ -1,0 +1,29 @@
+- name: Check running tunnel version
+  ansible.builtin.command:
+    argv:
+      [docker, inspect, --format, !unsafe '{{.State.Running}} {{.Config.Image}}', '{{ container }}']
+  register: running
+  changed_when: false
+  failed_when: running.rc != 0 or running.stdout != 'true ' + snapshot_image
+- name: Validate persistent identity
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: '../__frp/identity.py validate {{ component }} {{ project }}/data/identity.json'
+  register: frp_identity_check
+  changed_when: false
+  no_log: true
+  diff: false
+- name: Report certificate renewal window
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: A certificate for {{ frp_instance }} expires within 30 days or has expired.
+      Redeploy both ends now, frps first, then frpc.
+  when: frp_identity_check.stdout | trim == 'renew'
+- name: Create, verify and publish identity snapshot
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: >-
+      ../__frp/archive.py backup {{ project | quote }} {{ store | quote }} {{ component }}
+      {{ inventory_hostname | quote }} {{ snapshot_image | quote }}
+  register: snapshot
+- ansible.builtin.import_tasks: ../../backup/result.yml

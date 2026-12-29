@@ -1,0 +1,17 @@
+- name: Register or verify only this Node and wait for Panel connectivity
+  ansible.builtin.command:
+    argv:
+      [
+        python3,
+        '/opt/infrahub/{{ panel.service }}/panel.py',
+        ensure-node,
+        '{{ panel.service }}',
+        '{{ panel.config.panel_port }}',
+      ]
+    stdin: '{{ hostvars[inventory_hostname].registration.stdout }}'
+  delegate_to: '{{ panel.target }}'
+  throttle: 1
+  register: association
+  changed_when: association.stderr == 'changed'
+  no_log: true
+  diff: false

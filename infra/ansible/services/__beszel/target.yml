@@ -1,0 +1,55 @@
+- name: Inspect restore destination without following links
+  ansible.builtin.stat:
+    path: '{{ project }}'
+    follow: false
+  register: destination
+- name: Refuse occupied targets without --replace
+  ansible.builtin.assert:
+    that:
+      - not destination.stat.exists or (destination.stat.isdir | default(false) and infrahub_replace | default(false) | bool)
+    fail_msg: 'Restore refused: check destination ownership and --replace.'
+- name: Require a managed Beszel project before replacement
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: >-
+      ../__beszel/archive.py destination {{ project | quote }} {{ component }} {{ beszel_instance | quote }}
+      {{ infrahub_config.owner_email | default('') | quote }}
+  when: destination.stat.exists
+  changed_when: false
+  no_log: true
+  diff: false
+- ansible.builtin.import_tasks: retire-proxy.yml
+  vars:
+    legacy_service: "{{ 'proxy' if component == 'beszel-agent' else 'tls' }}"
+    inspect_only: true
+- name: Locate containers occupying the declared names
+  ansible.builtin.command:
+    argv:
+      [
+        docker,
+        ps,
+        -aq,
+        --filter,
+        'name=^/{{ container }}{{ "" if item == snapshot_service else "[.]" + item }}$',
+      ]
+  loop: '{{ snapshot_services.keys() | list }}'
+  register: active
+  changed_when: false
+- name: Require matching Compose ownership and pinned image before stopping containers
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --type=container
+      - --format
+      - !unsafe '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{index .Config.Labels "com.docker.compose.project.working_dir"}} {{.Config.Image}}'
+      - '{{ item.stdout }}'
+  loop: '{{ active.results }}'
+  loop_control:
+    label: '{{ item.item }}'
+  when: item.stdout != ''
+  register: ownership
+  changed_when: false
+  failed_when: >-
+    ownership.rc != 0 or not destination.stat.exists or
+    ownership.stdout != container + ' ' + item.item + ' ' + project + ' ' + snapshot_services[item.item].image

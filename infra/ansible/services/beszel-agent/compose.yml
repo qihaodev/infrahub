@@ -1,0 +1,26 @@
+services:
+  agent:
+    image: henrygd/beszel-agent:0.21.2@sha256:343254226ae57a5cc6f8c23c755b1464730aba2abc7043116a2e222711ec6e1a
+    container_name: ${COMPOSE_PROJECT_NAME}
+    restart: unless-stopped
+    network_mode: host
+    # The Agent heartbeat tracks its event loop; deployment verifies the Hub binding separately.
+    healthcheck:
+      test: [CMD, /agent, health]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    environment:
+      HUB_URL: ${HUB_URL:?}
+      KEY_FILE: /auth/key
+      TOKEN_FILE: /auth/token
+      CA_CERT_FILE: /trust/ca-certificates.crt
+      DISABLE_SSH: 'true'
+      DOCKER_IMAGE_CHECK: 'false'
+    volumes:
+      - ./data/auth:/auth:ro
+      - ./data/agent:/var/lib/beszel-agent
+      # A read-only socket mount does not restrict Docker API operations.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ${CA_SOURCE:?}:/trust/ca-certificates.crt:ro

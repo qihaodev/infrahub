@@ -1,0 +1,16 @@
+---
+- name: Check whether the exact pinned 3x-ui image is available locally
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, !unsafe '{{.Id}}', '{{ panel_image }}']
+  register: local_image
+  changed_when: false
+  failed_when: >-
+    local_image.rc != 0 and not
+    (local_image.rc == 1 and 'no such image:' in (local_image.stderr | lower))
+  timeout: 30
+
+- name: Pull 3x-ui image with Docker
+  ansible.builtin.command:
+    argv: [docker, image, pull, '{{ panel_image }}']
+  when: local_image.rc != 0
+  register: image_pull

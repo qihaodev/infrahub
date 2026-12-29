@@ -1,0 +1,6 @@
+packages:
+  - console
+  - infra
+
+allowBuilds:
+  '@qihaodev/repotask@git+https://github.com/qihaodev/repotask.git': true

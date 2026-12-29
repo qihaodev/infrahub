@@ -1,0 +1,82 @@
+---
+- name: Deploy Xray managed by 3x-ui
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files: [config.yml]
+  vars:
+    project_dir: '{{ project }}'
+    panel_image: "{{ (lookup('ansible.builtin.file', playbook_dir + '/compose.yml') | from_yaml).services['x-ui'].image }}"
+  tasks:
+    - ansible.builtin.import_tasks: tasks/validate-config.yml
+    - ansible.builtin.import_tasks: tasks/running.yml
+
+    - name: Prepare private Compose and persistent data directories
+      ansible.builtin.file:
+        path: '{{ project_dir }}/{{ item }}'
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop: ['.', db, cert, acme]
+      register: directories
+
+    - ansible.builtin.import_tasks: tasks/compose.yml
+
+    - ansible.builtin.import_tasks: tasks/image.yml
+
+    - name: Identify the running x-ui service before reconciliation
+      ansible.builtin.command:
+        argv: [docker, compose, ps, --status, running, -q, x-ui]
+        chdir: '{{ project_dir }}'
+      register: previous
+      changed_when: false
+
+    - name: Start the x-ui service from its local image without replacing data (2 minute limit)
+      ansible.builtin.command:
+        argv: [docker, compose, up, --pull, never, -d, x-ui]
+        chdir: '{{ project_dir }}'
+      async: 120
+      poll: 5
+      changed_when: false
+
+    - name: Verify the running x-ui service and detect container creation or restart from stopped state
+      ansible.builtin.command:
+        argv: [docker, compose, ps, --status, running, -q, x-ui]
+        chdir: '{{ project_dir }}'
+      register: current
+      failed_when: current.rc != 0 or not current.stdout
+      changed_when: current.stdout != previous.stdout
+
+    - name: Resolve the published x-ui management endpoint
+      ansible.builtin.command:
+        argv: [docker, compose, port, x-ui, '2053']
+        chdir: '{{ project_dir }}'
+      changed_when: false
+      register: endpoint
+      failed_when: endpoint.rc != 0 or endpoint.stdout != '127.0.0.1:' ~ infrahub_config.panel_port
+
+    - name: Wait for an HTTP response through the loopback mapping
+      ansible.builtin.uri:
+        url: 'http://{{ endpoint.stdout }}/'
+        # A custom panel base path may hide the login page at /.
+        status_code: [200, 301, 302, 307, 308, 404]
+        follow_redirects: none
+        use_proxy: false
+      register: x_ui_http
+      until: x_ui_http is succeeded
+      retries: 15
+      delay: 2
+
+    - name: Hand this stage's result back to infra
+      ansible.builtin.copy:
+        content: "{{ result | to_nice_json }}\n"
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0644'
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      vars:
+        result:
+          host: '{{ inventory_hostname }}'
+          changed: '{{ directories is changed or ports is changed or definition is changed or image_pull is changed or current is changed }}'

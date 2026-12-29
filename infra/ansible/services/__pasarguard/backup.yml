@@ -1,0 +1,26 @@
+- name: Check running version
+  ansible.builtin.command:
+    argv:
+      [docker, inspect, --format, !unsafe '{{.State.Running}} {{.Config.Image}}', '{{ container }}']
+  register: running
+  changed_when: false
+  failed_when: running.rc != 0 or running.stdout != 'true ' + image
+- name: Verify Panel automation access before taking a snapshot
+  ansible.builtin.command:
+    argv:
+      [
+        python3,
+        '{{ project }}/panel.py',
+        ready,
+        '{{ infrahub_service }}',
+        '{{ infrahub_config.panel_port }}',
+      ]
+  when: component == 'panel'
+  changed_when: false
+  no_log: true
+- name: Create, verify and publish snapshot
+  ansible.builtin.script:
+    cmd: '{{ playbook_dir }}/../__pasarguard/archive.py backup {{ project }} {{ store }} {{ implementation }} {{ inventory_hostname }} {{ image }}'
+    executable: /usr/bin/python3
+  register: snapshot
+- ansible.builtin.import_tasks: ../../backup/result.yml

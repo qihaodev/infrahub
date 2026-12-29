@@ -1,0 +1,5 @@
+project: /opt/infrahub/{{ infrahub_service }}
+implementation: pasarguard-{{ component }}
+image: "{{ (lookup('ansible.builtin.file', playbook_dir + '/compose.yml') | from_yaml).services[component].image }}"
+store: /var/backups/infrahub/{{ infrahub_service }}
+container: infrahub-{{ infrahub_service }}

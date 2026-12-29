@@ -1,0 +1,21 @@
+---
+- name: Discover published backup pairs
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read snapshot IDs, sizes and published digests
+      ansible.builtin.script:
+        cmd: 'catalog.py {{ ("/var/backups/infrahub/" + infrahub_service) | quote }} {{ (infrahub_snapshot | quote) if infrahub_snapshot is defined else "" }}'
+        executable: /usr/bin/python3
+      changed_when: false
+      register: catalog
+
+    - name: Return catalog to the controller
+      ansible.builtin.copy:
+        content: '{{ catalog.stdout | trim }}'
+        dest: '{{ infrahub_result_dir }}/catalog'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      changed_when: false

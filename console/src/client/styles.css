@@ -1,0 +1,105 @@
+@import 'tailwindcss';
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-secondary: var(--secondary);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-primary: #087f71;
+}
+
+:root {
+  color-scheme: light;
+  --background: #f6f8fa;
+  --foreground: #17202d;
+  --card: #fff;
+  --muted: #f4f6f8;
+  --secondary: #617084;
+  --border: #e1e6eb;
+  --accent: #05796c;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --background: #101418;
+  --foreground: #eef2f6;
+  --card: #181e24;
+  --muted: #212931;
+  --secondary: #a5b3c2;
+  --border: #303942;
+  --accent: #5cdbc0;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    overflow-wrap: anywhere;
+  }
+  button,
+  a {
+    @apply cursor-pointer;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  .field:not(button):focus-within {
+    @apply outline-2 -outline-offset-2 outline-accent;
+  }
+  svg {
+    stroke-width: 1.8;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl border bg-card shadow-[0_2px_4px_#1e293b04];
+  }
+  .nav-title {
+    @apply mb-2 px-3 text-xs font-medium text-secondary;
+  }
+  .nav-item {
+    @apply mb-1 flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium text-secondary transition-colors hover:bg-muted hover:text-foreground;
+  }
+  .nav-item svg {
+    @apply size-[17px] shrink-0;
+  }
+  .nav-item[data-status='active'] {
+    @apply bg-accent/10 text-accent;
+  }
+  .overlay {
+    @apply fixed inset-0 z-10 bg-slate-950/30;
+  }
+  .field {
+    @apply flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-[13px] text-secondary;
+  }
+  .badge {
+    @apply inline-block rounded-md bg-muted px-2 py-1 text-xs font-medium text-secondary;
+  }
+  .host-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  }
+  .host-card img {
+    mask-image: linear-gradient(90deg, transparent, black 28%);
+  }
+  .dark .host-card img {
+    opacity: 0.8;
+  }
+  .instance-row {
+    @apply grid items-center gap-3 border-t px-5;
+    grid-template-columns: 1fr 7rem 1rem;
+    @variant sm {
+      grid-template-columns: 1.5fr 1fr 1fr 1rem;
+    }
+    @variant md {
+      grid-template-columns: 1.5fr 1fr 1.25fr 1fr 1rem;
+    }
+    @variant xl {
+      grid-template-columns: 1.45fr 1fr 1.15fr 1fr 1.45fr 1rem;
+    }
+  }
+}

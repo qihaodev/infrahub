@@ -1,0 +1,52 @@
+services:
+  hub:
+    image: henrygd/beszel:0.21.2@sha256:b0be90bd4aee2993fde763032a5098ce4386fba43cfe5031ec017b8d9e8c97a2
+    container_name: ${COMPOSE_PROJECT_NAME}
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, /beszel, health, --url, http://127.0.0.1:8090]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    ports:
+      - '127.0.0.1:${APP_PORT:?}:8090'
+    environment:
+      APP_URL: ${APP_URL:?}
+      DISABLE_SSH: 'true'
+      USER_CREATION: 'false'
+      SHARE_ALL_SYSTEMS: 'false'
+    volumes:
+      - ./data/hub:/beszel_data
+  tls-proxy:
+    profiles: [internal]
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    container_name: ${COMPOSE_PROJECT_NAME}.tls-proxy
+    restart: unless-stopped
+    depends_on:
+      hub:
+        condition: service_healthy
+    ports:
+      - '${AGENT_PORT:-8091}:8443'
+    environment:
+      CA_REVISION: ${CA_REVISION:-}
+      POLICY_REVISION: ${POLICY_REVISION:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./run/ca.pem:/data/caddy/pki/authorities/local/root.crt:ro
+      - ./run/ca.key:/data/caddy/pki/authorities/local/root.key:ro
+    tmpfs: [/data, /config]
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - --cacert
+        - /data/caddy/pki/authorities/local/root.crt
+        - --resolve
+        - hub.infrahub.internal:8443:127.0.0.1
+        - https://hub.infrahub.internal:8443/healthz
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

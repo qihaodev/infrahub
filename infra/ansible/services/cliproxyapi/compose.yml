@@ -1,0 +1,25 @@
+services:
+  cliproxyapi:
+    image: eceasy/cli-proxy-api:v8.1.38@sha256:0d70c7f81244a8a90e9a3925325f9cf26a3b420b76cecf3a65a9d52e80405057
+    container_name: ${COMPOSE_PROJECT_NAME:?}
+    restart: unless-stopped
+    command: [./CLIProxyAPI, -config, /data/config.yaml]
+    ports:
+      - '127.0.0.1:${APP_PORT:?}:8317'
+    volumes:
+      - ./data:/data
+    healthcheck:
+      # The official image ships Bash but neither curl nor wget.
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8317
+          printf 'HEAD /healthz HTTP/1.0\r\n\r\n' >&3
+          read -r protocol status rest <&3
+          test "$$status" = 200
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

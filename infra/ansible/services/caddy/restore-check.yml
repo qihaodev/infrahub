@@ -1,0 +1,16 @@
+- name: Check the Caddy restore destination
+  hosts: targets
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: config.yml
+    - ansible.builtin.import_tasks: target.yml
+    - ansible.builtin.import_tasks: validate.yml
+    - name: Report destination check completion
+      ansible.builtin.copy:
+        content: "{{ {'host': inventory_hostname} | to_json }}"
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      changed_when: false

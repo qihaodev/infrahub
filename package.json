@@ -1,0 +1,37 @@
+{
+  "name": "infrahub",
+  "private": true,
+  "description": "Declare self-hosted services in YAML and deploy, back up, and restore them over SSH.",
+  "type": "module",
+  "scripts": {
+    "check": "task exec oxlint:check,oxfmt:check && task workspace check",
+    "fix": "task exec oxlint:fix,oxfmt:fix && task workspace fix",
+    "typecheck": "task workspace typecheck",
+    "test": "task workspace test",
+    "prepare": "husky",
+    "infra": "node infra/cli/index.ts",
+    "console": "pnpm --filter @infrahub/console build && node console/src/server/index.ts"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.2.1",
+    "@commitlint/config-conventional": "^21.2.0",
+    "@qihaodev/repotask": "github:qihaodev/repotask",
+    "@types/node": "^26.4.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.3.0",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.81.0",
+    "typescript": "^7.0.2"
+  },
+  "lint-staged": {
+    "*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}": [
+      "oxlint --fix",
+      "oxfmt"
+    ],
+    "*.{json,jsonc,md,mdx,yaml,yml,toml,css,scss,html}": "oxfmt --no-error-on-unmatched-pattern"
+  },
+  "engines": {
+    "node": ">=26",
+    "pnpm": ">=12"
+  }
+}

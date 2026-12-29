@@ -1,0 +1,13 @@
+- name: Restore frpc
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [../__frp/config.yml, ../__frp/archive.yml]
+  vars:
+    component: frpc
+  tasks:
+    - ansible.builtin.import_tasks: server-address.yml
+    - ansible.builtin.import_tasks: ../__frp/restore.yml
+    - ansible.builtin.import_tasks: ../__frp/deploy.yml
+      vars:
+        frp_restore: true

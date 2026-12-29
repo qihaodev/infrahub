@@ -1,0 +1,71 @@
+- name: Restore CLIProxyAPI state with the current declaration
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [archive.yml]
+  tasks:
+    - ansible.builtin.import_tasks: config.yml
+    - ansible.builtin.import_tasks: restore-target.yml
+    - name: Ensure the project parent exists
+      ansible.builtin.file:
+        path: '{{ project | dirname }}'
+        state: directory
+    - name: Allocate private staging on the project filesystem
+      ansible.builtin.tempfile:
+        path: '{{ project | dirname }}'
+        state: directory
+        prefix: .restore-
+      register: staging
+    - name: Verify and install CLIProxyAPI state
+      block:
+        - name: Upload local archive and checksum
+          ansible.builtin.copy:
+            src: '{{ infrahub_file }}{{ item }}'
+            dest: '{{ staging.path }}/backup.tar.gz{{ item }}'
+            mode: '0600'
+          loop: ['', '.sha256']
+          when: infrahub_file is defined
+          diff: false
+        - name: Verify snapshot and stage state before cutover
+          ansible.builtin.script:
+            executable: /usr/bin/python3
+            cmd: 'archive.py unpack {{ source | quote }} {{ staging.path }}/instance {{ cpa_image | quote }}'
+          vars:
+            source: "{{ staging.path if infrahub_file is defined else store + '/' + infrahub_snapshot }}"
+          register: validated
+          no_log: true
+          diff: false
+        - ansible.builtin.debug:
+            msg: 'Restoring {{ validated.stdout | trim }} to {{ infrahub_service }}@{{ inventory_hostname }}'
+        - ansible.builtin.import_tasks: prepare.yml
+          vars:
+            instance: '{{ staging.path }}/instance'
+        - ansible.builtin.import_tasks: restore-target.yml
+        - name: Preserve the complete previous project
+          when: destination.stat.exists
+          block:
+            - ansible.builtin.import_tasks: ../../backup/reserve.yml
+            - name: Locate the verified container if it still exists
+              ansible.builtin.command:
+                argv: [docker, ps, -aq, --no-trunc, --filter, 'name=^/{{ container }}$']
+              register: previous_container
+              changed_when: false
+            - name: Stop only the managed CLIProxyAPI container
+              ansible.builtin.command:
+                argv: [docker, stop, '{{ previous_container.stdout }}']
+              when: previous_container.stdout != ''
+        - ansible.builtin.import_tasks: ../../backup/publish.yml
+      always:
+        - name: Remove private staging
+          ansible.builtin.file:
+            path: '{{ staging.path }}'
+            state: absent
+    - ansible.builtin.import_tasks: start.yml
+    - name: Report verified restoration
+      ansible.builtin.copy:
+        content: "{{ {'host': inventory_hostname, 'changed': true} | to_json }}"
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      changed_when: false

@@ -1,0 +1,40 @@
+- name: Back up CLIProxyAPI state
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [archive.yml]
+  tasks:
+    - ansible.builtin.import_tasks: config.yml
+    - name: Require the running managed CLIProxyAPI container and its data mount
+      ansible.builtin.command:
+        argv:
+          - docker
+          - container
+          - inspect
+          - --format
+          - !unsafe '{{.State.Running}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
+          - '{{ container }}'
+      register: running
+      changed_when: false
+      failed_when: running.rc != 0 or running.stdout != 'true ' + container + ' cliproxyapi ' + cpa_image + ' ' + project + '/data'
+    - ansible.builtin.import_tasks: validate.yml
+      vars:
+        instance: '{{ project }}'
+    - name: Stop briefly to copy state, restart, then verify and publish
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: >-
+          archive.py backup {{ project | quote }} {{ store | quote }} {{ container | quote }}
+          {{ inventory_hostname | quote }} {{ cpa_image | quote }}
+      register: snapshot
+      no_log: true
+      diff: false
+    - name: Verify CLIProxyAPI resumed after copying the snapshot
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, !unsafe '{{.State.Health.Status}}', '{{ container }}']
+      register: resumed
+      changed_when: false
+      until: resumed.stdout == 'healthy'
+      retries: '{{ cpa_health_timeout // 2 }}'
+      delay: 2
+    - ansible.builtin.import_tasks: ../../backup/result.yml

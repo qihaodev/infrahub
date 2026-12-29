@@ -1,0 +1,10 @@
+- name: Deploy frpc
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [../__frp/config.yml]
+  vars:
+    component: frpc
+  tasks:
+    - ansible.builtin.import_tasks: server-address.yml
+    - ansible.builtin.import_tasks: ../__frp/deploy.yml

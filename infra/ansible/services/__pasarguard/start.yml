@@ -1,0 +1,10 @@
+- ansible.builtin.import_tasks: validate.yml
+  vars:
+    candidate: '{{ project }}'
+
+- name: Start selected instance
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait
+    chdir: '{{ project }}'
+  register: started
+  changed_when: "'Started' in started.stderr or 'Created' in started.stderr"

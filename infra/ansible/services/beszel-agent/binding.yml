@@ -1,0 +1,35 @@
+- name: Verify local credentials and read the Agent binding
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: >-
+      {{ playbook_dir }}/agent.py read {{ beszel_data }} {{ beszel_instance }}
+      {{ beszel_reference }} {{ binding_mode }}
+  register: binding
+  changed_when: false
+  no_log: true
+  diff: false
+- ansible.builtin.include_tasks: endpoint.yml
+  when: hub_action == 'register'
+- name: '{{ hub_action }} Beszel system on its declared Hub'
+  ansible.builtin.command:
+    cmd: >-
+      python3 /opt/infrahub/{{ beszel_hub.service }}/hub.py {{ hub_action }}
+      /opt/infrahub/{{ beszel_hub.service }} {{ beszel_hub.config.app_port | default(8090) }}
+    stdin: >-
+      {{ {'config': beszel_hub.config, 'name': beszel_instance,
+          'identity': (hostvars[inventory_hostname].binding.stdout | from_json).identity,
+          'proposal': (hostvars[inventory_hostname].binding.stdout | from_json).proposal,
+          'restore': binding_mode == 'restore'} | to_json }}
+  delegate_to: '{{ beszel_hub.target }}'
+  throttle: 1
+  register: association
+  failed_when: false
+  changed_when: association.rc == 0 and (association.stdout | from_json).changed
+  no_log: true
+  diff: false
+- name: Require a verified Hub binding
+  ansible.builtin.assert:
+    that: association.rc == 0
+    fail_msg: >-
+      Beszel {{ hub_action }} failed. Check Hub access and the Agent binding.
+      Before migration, stop the source Agent and wait for it to go offline.

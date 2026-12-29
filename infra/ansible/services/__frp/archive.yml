@@ -1,0 +1,1 @@
+snapshot_image: "{{ (lookup('ansible.builtin.file', playbook_dir + '/compose.yml') | from_yaml).services.tunnel.image }}"

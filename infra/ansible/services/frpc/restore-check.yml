@@ -1,0 +1,17 @@
+- name: Check restore destination for frpc
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [../__frp/config.yml, ../__frp/archive.yml]
+  vars:
+    component: frpc
+  tasks:
+    - ansible.builtin.import_tasks: ../__frp/target.yml
+    - name: Report destination check completion
+      ansible.builtin.copy:
+        content: "{{ {'host': inventory_hostname} | to_json }}"
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      changed_when: false

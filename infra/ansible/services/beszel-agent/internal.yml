@@ -1,0 +1,11 @@
+services:
+  agent:
+    # Go loads system roots before Beszel appends CA_CERT_FILE. Trust only this Hub.
+    environment:
+      SSL_CERT_FILE: /trust/ca-certificates.crt
+      SSL_CERT_DIR: /trust
+    extra_hosts:
+      hub.infrahub.internal: '${GATEWAY_ADDRESS:?}'
+    labels:
+      # Compose cannot detect changes to the contents of a bind mount.
+      infrahub.ca_sha256: '${GATEWAY_CA_REVISION:?}'

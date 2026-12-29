@@ -1,0 +1,79 @@
+- name: Prepare private configuration and storage directories
+  ansible.builtin.file:
+    path: '{{ project }}/{{ item }}'
+    state: directory
+    mode: '0700'
+  loop: ['.', conf, data]
+- ansible.builtin.import_tasks: definition.yml
+  vars:
+    instance: '{{ project }}'
+- name: Check whether Caddy is running before changing the startup file
+  ansible.builtin.command:
+    argv: [docker, compose, ps, --status, running, -q, caddy]
+    chdir: '{{ project }}'
+  register: running
+  changed_when: false
+# The Compose file may already have been updated by an interrupted deployment.
+- name: Identify the running image by both reference and immutable ID
+  ansible.builtin.command:
+    argv:
+      [
+        docker,
+        container,
+        inspect,
+        --format,
+        !unsafe '{{.Config.Image}} {{.Image}}',
+        '{{ running.stdout }}',
+      ]
+  register: live_image
+  changed_when: false
+  when: running.stdout | length > 0
+- name: Resolve the local image used for candidate validation
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, !unsafe '{{.Id}}', '{{ caddy_image }}']
+  register: validated_image
+  changed_when: false
+  when: running.stdout | length > 0
+- name: Decide whether Caddy can reload without an image change
+  ansible.builtin.set_fact:
+    hot_reload: >-
+      {{ running.stdout | length > 0 and
+         live_image.stdout == caddy_image + ' ' + validated_image.stdout }}
+# A new image may reject the previous startup file before its admin socket opens.
+- name: Seed the validated Caddyfile before starting or replacing the container
+  ansible.builtin.copy:
+    content: '{{ infrahub_config.caddyfile }}'
+    dest: '{{ project }}/conf/Caddyfile'
+    mode: '0600'
+    backup: true
+  when: not hot_reload
+  register: seeded
+  no_log: true
+  diff: false
+- name: Start Caddy without recreating an unchanged container
+  ansible.builtin.command:
+    cmd: docker compose up --pull never -d {{ '--force-recreate' if not hot_reload else '' }} caddy
+    chdir: '{{ project }}'
+  register: started
+  changed_when: "'Started' in started.stderr or 'Created' in started.stderr"
+- ansible.builtin.import_tasks: active-config.yml
+# A rejected reload must leave both the live and the next startup configuration intact.
+- name: Gracefully apply the candidate if the running configuration differs
+  ansible.builtin.command:
+    cmd: >-
+      docker exec -i {{ container }} caddy reload --config -
+      --adapter caddyfile --address {{ caddy_admin }}
+    stdin: '{{ infrahub_config.caddyfile }}'
+    stdin_add_newline: false
+  when: (active_config.stdout | from_json) != (candidate.stdout | from_json)
+  register: reloaded
+  no_log: true
+- name: Persist the accepted Caddyfile for restarts
+  ansible.builtin.copy:
+    content: '{{ infrahub_config.caddyfile }}'
+    dest: '{{ project }}/conf/Caddyfile'
+    mode: '0600'
+  when: hot_reload
+  register: installed
+  no_log: true
+  diff: false

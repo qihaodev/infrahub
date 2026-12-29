@@ -1,0 +1,8 @@
+- name: Resolve the managed Caddy project
+  ansible.builtin.set_fact:
+    project: '/opt/infrahub/{{ infrahub_service }}'
+    container: 'infrahub-{{ infrahub_service }}'
+    caddy_image: '{{ definition.image }}'
+    caddy_admin: '{{ definition.environment.CADDY_ADMIN }}'
+  vars:
+    definition: "{{ (lookup('ansible.builtin.file', playbook_dir + '/compose.yml') | from_yaml).services.caddy }}"

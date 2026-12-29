@@ -1,0 +1,74 @@
+- ansible.builtin.import_tasks: target.yml
+- name: Ensure staging filesystem is available
+  ansible.builtin.file:
+    path: '{{ project | dirname }}'
+    state: directory
+- name: Stage privately on the destination filesystem
+  ansible.builtin.tempfile:
+    path: '{{ project | dirname }}'
+    state: directory
+    prefix: .restore-
+  register: staging
+- name: Verify backup before changing the destination
+  block:
+    - name: Upload selected local archive and checksum
+      ansible.builtin.copy:
+        src: '{{ infrahub_file }}{{ item }}'
+        dest: '{{ staging.path }}/backup.tar.gz{{ item }}'
+        mode: '0600'
+      loop: ['', '.sha256']
+      when: infrahub_file is defined
+      diff: false
+    - name: Verify archive compatibility and stage identity
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: >-
+          ../__frp/archive.py unpack {{ source | quote }} {{ staging.path }}/instance
+          {{ component }} {{ snapshot_image | quote }}
+      vars:
+        source: "{{ staging.path if infrahub_file is defined else store + '/' + infrahub_snapshot }}"
+      register: validated
+    - name: Report source and destination
+      ansible.builtin.debug:
+        msg: 'Restoring {{ validated.stdout | trim }} to {{ infrahub_service }}@{{ inventory_hostname }}'
+    - name: Validate staged identity
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: '../__frp/identity.py validate {{ component }} {{ staging.path }}/instance/data/identity.json'
+      changed_when: false
+      no_log: true
+      diff: false
+    - ansible.builtin.include_tasks: ../__frp/check-server.yml
+      vars:
+        frp_identity: '{{ staging.path }}/instance/data/identity.json'
+      when: component == 'frpc'
+    - name: Prepare declared image before cutover
+      ansible.builtin.command:
+        cmd: docker image inspect --format '{{ "{{.Id}}" }}' {{ snapshot_image }}
+      register: local_image
+      changed_when: false
+      failed_when: false
+    - name: Pull missing image before cutover
+      ansible.builtin.command:
+        argv: [docker, pull, '{{ snapshot_image }}']
+      when: local_image.rc != 0
+    - name: Record destination ownership before installing the staged identity
+      ansible.builtin.copy:
+        dest: '{{ staging.path }}/instance/.restore-target'
+        content: '{{ frp_instance }}'
+        mode: '0600'
+    - ansible.builtin.import_tasks: target.yml
+    - name: Preserve the complete previous project
+      when: destination.stat.exists
+      block:
+        - ansible.builtin.import_tasks: ../../backup/reserve.yml
+        - name: Stop only the managed tunnel
+          ansible.builtin.command:
+            argv: [docker, stop, '{{ container }}']
+          when: active.stdout != ''
+    - ansible.builtin.import_tasks: ../../backup/publish.yml
+  always:
+    - name: Remove private staging
+      ansible.builtin.file:
+        path: '{{ staging.path }}'
+        state: absent

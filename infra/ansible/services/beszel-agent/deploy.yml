@@ -1,0 +1,9 @@
+- name: Deploy Beszel Agent
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [../__beszel/config.yml]
+  vars:
+    component: beszel-agent
+  tasks:
+    - ansible.builtin.import_tasks: ../__beszel/deploy.yml

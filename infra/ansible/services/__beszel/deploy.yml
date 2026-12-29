@@ -1,0 +1,40 @@
+- name: Reserve a new project or validate the existing deployment
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: >-
+      ../__beszel/archive.py deploy {{ project }} {{ component }} {{ beszel_instance }}
+      {{ infrahub_config.owner_email | default('') | quote }}
+      {{ (beszel_reference if component == 'beszel-agent' else '') | quote }}
+  register: reservation
+  when: not beszel_restore | default(false)
+  changed_when: reservation.stdout | trim == 'new'
+  no_log: true
+  diff: false
+- name: Distinguish initial registration from a managed or restored identity
+  ansible.builtin.set_fact:
+    beszel_initializing: "{{ reservation.stdout | default('') | trim == 'new' }}"
+- ansible.builtin.include_tasks: ../beszel-agent/binding.yml
+  vars:
+    beszel_data: '{{ project }}/data'
+    hub_action: register
+    binding_mode: "{{ 'restore' if beszel_restore | default(false) else 'new' if beszel_initializing else 'existing' }}"
+  when: component == 'beszel-agent'
+- name: Prepare private storage
+  ansible.builtin.file:
+    path: '{{ project }}{{ item }}'
+    state: directory
+    mode: '0700'
+  loop: ['', '/data']
+- ansible.builtin.include_tasks: ../beszel-hub/retire-renewal.yml
+  when: component == 'beszel-hub' and not beszel_restore | default(false)
+- name: Install the Compose definition
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/compose.yml'
+    dest: '{{ project }}/compose.yml'
+    mode: '0600'
+- ansible.builtin.include_tasks: '{{ playbook_dir }}/start.yml'
+- name: Finish initialization only after successful startup
+  ansible.builtin.file:
+    path: '{{ project }}/.bootstrap'
+    state: absent
+- ansible.builtin.import_tasks: result.yml

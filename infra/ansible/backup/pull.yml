@@ -1,0 +1,32 @@
+---
+- name: Download backup and checksum to private controller staging
+  hosts: all
+  become: false
+  gather_facts: false
+  vars:
+    backup_store: '/var/backups/infrahub/{{ infrahub_service }}'
+    pull_tmp: /var/tmp
+  tasks:
+    # The SSH alias may select a user unknown to Ansible.
+    - name: Identify the SSH login before privilege escalation
+      ansible.builtin.command: id -u
+      register: ssh_uid
+      changed_when: false
+      failed_when: ssh_uid.rc != 0 or ssh_uid.stdout is not match('^[0-9]+$')
+      no_log: true
+
+    - name: Transfer one snapshot at a time to bound remote disk usage
+      ansible.builtin.include_tasks: pull_snapshot.yml
+      loop: '{{ infrahub_snapshots }}'
+      loop_control:
+        loop_var: snapshot_id
+      no_log: true
+
+    - name: Return successful transfer result
+      ansible.builtin.copy:
+        content: '{{ {"host": inventory_hostname} | to_json }}'
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      changed_when: false

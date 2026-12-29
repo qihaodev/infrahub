@@ -1,0 +1,31 @@
+- name: Inspect the restore destination without following links
+  ansible.builtin.stat:
+    path: '{{ project }}'
+    follow: false
+  register: destination
+- name: Identify any existing Caddy container
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - -a
+      - --filter
+      - name=^/{{ container }}$
+      - --format
+      - !unsafe '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.project.working_dir"}} {{.Image}}'
+  register: active
+  changed_when: false
+- name: Refuse unauthorized replacement or unrelated containers
+  ansible.builtin.assert:
+    that:
+      - not destination.stat.exists or (destination.stat.isdir | default(false) and infrahub_replace | default(false) | bool)
+      - not active.stdout or (destination.stat.exists and active.stdout == container + ' caddy ' + project + ' ' + caddy_image)
+    fail_msg: 'Restore refused: check Caddy ownership, version and --replace.'
+- name: Identify the managed Caddy project independently of missing state
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: 'archive.py identify {{ project | quote }} {{ container | quote }} {{ compose_digest }}'
+  vars:
+    compose_digest: "{{ lookup('ansible.builtin.file', playbook_dir + '/compose.yml', rstrip=false) | hash('sha256') }}"
+  changed_when: false
+  when: destination.stat.exists

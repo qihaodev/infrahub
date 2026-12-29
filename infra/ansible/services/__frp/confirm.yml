@@ -1,0 +1,13 @@
+- name: Confirm tunnel listener or client registrations
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: '{{ playbook_dir }}/../__frp/ready.py {{ container }} {{ component }} {{ project }}'
+  changed_when: false
+- name: Report tunnel completion
+  ansible.builtin.copy:
+    content: "{{ {'host': inventory_hostname} | to_json }}"
+    dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+    mode: '0600'
+  delegate_to: localhost
+  become: false
+  changed_when: false

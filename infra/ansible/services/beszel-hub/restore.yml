@@ -1,0 +1,9 @@
+- name: Restore Beszel Hub
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [../__beszel/config.yml, ../__beszel/archive.yml]
+  vars:
+    component: beszel-hub
+  tasks:
+    - ansible.builtin.import_tasks: ../__beszel/restore.yml

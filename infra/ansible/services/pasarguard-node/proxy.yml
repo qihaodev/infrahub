@@ -1,0 +1,5 @@
+services:
+  node:
+    ports:
+      - '${PROXY_PORT:?}:${PROXY_PORT:?}/tcp'
+      - '${PROXY_PORT:?}:${PROXY_PORT:?}/udp'

@@ -1,0 +1,41 @@
+- name: Inspect the CLIProxyAPI destination without following links
+  ansible.builtin.stat:
+    path: '{{ project }}'
+    follow: false
+  register: destination
+- name: Identify the container sharing this instance name
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - -a
+      - --filter
+      - name=^/{{ container }}$
+      - --format
+      - !unsafe '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.project.working_dir"}}'
+  register: active
+  changed_when: false
+- name: Refuse to adopt unrelated containers and directories
+  ansible.builtin.assert:
+    that:
+      - not destination.stat.exists or destination.stat.isdir | default(false)
+      - not active.stdout or (destination.stat.exists and active.stdout == container + ' cliproxyapi ' + project)
+    fail_msg: 'Not a managed CLIProxyAPI instance: {{ project }}'
+- name: Verify that the named container actually uses this project's data
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - !unsafe '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
+      - '{{ container }}'
+  register: storage
+  changed_when: false
+  failed_when: storage.rc != 0 or storage.stdout != project + '/data'
+  when: active.stdout | length > 0
+- name: Identify the managed project independently of the state being restored
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: 'init.py identify {{ project | quote }}'
+  changed_when: false
+  when: destination.stat.exists

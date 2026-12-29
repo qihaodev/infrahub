@@ -1,0 +1,102 @@
+- ansible.builtin.import_tasks: target.yml
+  when: component == 'panel'
+- name: Ensure staging filesystem is available
+  ansible.builtin.file:
+    path: '{{ project | dirname }}'
+    state: directory
+- name: Stage privately on the destination filesystem
+  ansible.builtin.tempfile:
+    path: '{{ project | dirname }}'
+    state: directory
+    prefix: .restore-
+  register: staging
+- name: Verify backup before changing the destination
+  block:
+    - name: Upload selected local archive and checksum
+      ansible.builtin.copy:
+        src: '{{ infrahub_file }}{{ item }}'
+        dest: '{{ staging.path }}/backup.tar.gz{{ item }}'
+        mode: '0600'
+      loop: ['', '.sha256']
+      when: infrahub_file is defined
+    - name: Verify archive compatibility and persistent state
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: '{{ playbook_dir }}/../__pasarguard/archive.py unpack {{ source | quote }} {{ staging.path }}/instance {{ implementation }} {{ image | quote }}'
+      vars:
+        source: "{{ staging.path if infrahub_file is defined else store + '/' + infrahub_snapshot }}"
+      register: validated
+    - name: Report source and destination
+      ansible.builtin.debug:
+        msg: 'Restoring {{ validated.stdout | trim }} to {{ infrahub_service }}@{{ inventory_hostname }}'
+    - name: Verify restored Node trust before cutover
+      when: component == 'node'
+      vars:
+        panel: '{{ infrahub_dependencies.panel }}'
+      block:
+        - name: Read previously confirmed binding
+          ansible.builtin.script:
+            executable: /usr/bin/python3
+            cmd: >-
+              {{ playbook_dir }}/../__pasarguard/archive.py binding {{ staging.path }}/instance
+              {{ node_management_address | quote }} {{ infrahub_config.service_port }}
+          register: restored_binding
+          changed_when: false
+          no_log: true
+          diff: false
+        - name: Compare restored identity with Panel without modifying the record
+          ansible.builtin.command:
+            argv:
+              [
+                python3,
+                '/opt/infrahub/{{ panel.service }}/panel.py',
+                verify-node,
+                '{{ panel.service }}',
+                '{{ panel.config.panel_port }}',
+              ]
+            stdin: '{{ hostvars[inventory_hostname].restored_binding.stdout }}'
+          delegate_to: '{{ infrahub_dependencies.panel.target | default(inventory_hostname) }}'
+          register: verified_node
+          changed_when: false
+          no_log: true
+          diff: false
+        - name: Warn before transferring a live Node registration
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: {{ 'The original Node is still connected.' if verified_node.stdout.startswith('connected-')
+              else 'The Panel helper cannot report the original Node connection status.' }}
+              Restore will reuse the existing registration and will NOT stop the source instance.
+              Verify the destination, then decommission the old Node.
+          vars:
+            snapshot: '{{ validated.stdout | from_json }}'
+          when: >-
+            verified_node.stdout == 'connected-elsewhere' or
+            (verified_node.stdout != 'offline' and
+            (snapshot.service != infrahub_service or snapshot.source != inventory_hostname))
+        - name: Bind staged identity to the verified Panel reference
+          ansible.builtin.script:
+            executable: /usr/bin/python3
+            cmd: >-
+              {{ playbook_dir }}/../__pasarguard/archive.py restore-panel {{ staging.path }}/instance
+              {{ panel.service }}@{{ panel.target }}
+    - ansible.builtin.import_tasks: validate.yml
+      vars:
+        candidate: '{{ staging.path }}/instance'
+    - name: Prepare declared image before cutover
+      ansible.builtin.command:
+        argv: [docker, pull, '{{ image }}']
+    - ansible.builtin.import_tasks: target.yml
+    - name: Preserve the complete previous project
+      when: destination.stat.exists
+      block:
+        - ansible.builtin.import_tasks: ../../backup/reserve.yml
+        - name: Stop only the managed container
+          ansible.builtin.command:
+            argv: [docker, stop, '{{ container }}']
+          when: active.stdout != ''
+    - ansible.builtin.import_tasks: ../../backup/publish.yml
+  always:
+    - name: Remove private staging
+      ansible.builtin.file:
+        path: '{{ staging.path }}'
+        state: absent

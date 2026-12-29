@@ -1,0 +1,4 @@
+---
+# The service contract resolves and validates all published ports before SSH.
+project: '/opt/infrahub/{{ infrahub_service }}'
+store: '/var/backups/infrahub/{{ infrahub_service }}'

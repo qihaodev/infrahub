@@ -1,0 +1,14 @@
+- name: Verify the declared gateway without deploying it
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [../__frp/config.yml]
+  vars:
+    component: frps
+  tasks:
+    - name: Verify gateway identity and applied port policy
+      ansible.builtin.command:
+        cmd: python3 {{ project }}/runtime.py frps check
+        stdin: "{{ {'config': infrahub_config, 'server': {}} | to_json }}"
+      changed_when: false
+    - ansible.builtin.import_tasks: ../__frp/confirm.yml

@@ -1,0 +1,34 @@
+- name: Require the declared port policy on the running gateway before cutover
+  ansible.builtin.command:
+    cmd: python3 /opt/infrahub/{{ frp_server.service }}/runtime.py frps check
+    stdin: "{{ {'config': frp_server.config, 'server': {}} | to_json }}"
+  delegate_to: '{{ frp_server.target }}'
+  changed_when: false
+- name: Inspect existing gateway without changing its configuration
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: >-
+      {{ playbook_dir }}/../__frp/ready.py infrahub-{{ frp_server.service }} frps
+      /opt/infrahub/{{ frp_server.service }}
+  changed_when: false
+  delegate_to: '{{ frp_server.target }}'
+- name: Read the restored client binding without exporting its key
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: >-
+      {{ playbook_dir }}/../__frp/identity.py prepare frpc {{ frp_identity | dirname | dirname }}
+      {{ frp_instance }} {{ frp_reference }} restore
+  register: restored_client
+  changed_when: false
+  no_log: true
+  diff: false
+- name: Require the original gateway and registered client key before replacing anything
+  ansible.builtin.command:
+    cmd: >-
+      python3 /opt/infrahub/{{ frp_server.service }}/identity.py check frps
+      /opt/infrahub/{{ frp_server.service }}/data/identity.json {{ frp_instance }}
+    stdin: '{{ hostvars[inventory_hostname].restored_client.stdout }}'
+  delegate_to: '{{ frp_server.target }}'
+  changed_when: false
+  no_log: true
+  diff: false

@@ -1,0 +1,32 @@
+- name: Install the CLIProxyAPI service definition
+  ansible.builtin.copy:
+    src: compose.yml
+    dest: '{{ project }}/compose.yml'
+    mode: '0600'
+- name: Bind the instance and its host port without rewriting CPA configuration
+  ansible.builtin.copy:
+    content: |
+      COMPOSE_PROJECT_NAME={{ container }}
+      APP_PORT={{ app_port }}
+    dest: '{{ project }}/.env'
+    mode: '0600'
+- name: Start CLIProxyAPI and wait for the native health check
+  ansible.builtin.command:
+    cmd: docker compose up --pull never -d --wait --wait-timeout {{ cpa_health_timeout }} cliproxyapi
+    chdir: '{{ project }}'
+  register: started
+  changed_when: "'Started' in started.stderr or 'Created' in started.stderr"
+- name: Verify the management panel through the loopback mapping
+  ansible.builtin.uri:
+    url: 'http://127.0.0.1:{{ app_port }}/management.html'
+    use_proxy: false
+    follow_redirects: none
+    status_code: 200
+# Unauthorized probes against the management API would count towards its IP ban.
+- name: Confirm that anonymous clients cannot access models
+  ansible.builtin.uri:
+    url: 'http://127.0.0.1:{{ app_port }}/v1/models'
+    use_proxy: false
+    follow_redirects: none
+    status_code: 401
+  no_log: true

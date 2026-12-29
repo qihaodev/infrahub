@@ -1,0 +1,28 @@
+- name: Back up Caddy storage
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [archive.yml]
+  tasks:
+    - ansible.builtin.import_tasks: config.yml
+    - name: Require the running managed Caddy container and its data mount
+      ansible.builtin.command:
+        argv:
+          - docker
+          - container
+          - inspect
+          - --format
+          - !unsafe '{{.State.Running}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'
+          - '{{ container }}'
+      register: running
+      changed_when: false
+      failed_when: running.rc != 0 or running.stdout != 'true ' + container + ' caddy ' + caddy_image + ' ' + project + '/data'
+    - name: Stop Caddy briefly for a consistent snapshot, then verify and publish
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: >-
+          archive.py backup {{ project | quote }} {{ store | quote }} {{ container | quote }}
+          {{ inventory_hostname | quote }} {{ caddy_image | quote }}
+      register: snapshot
+    - ansible.builtin.import_tasks: active-config.yml
+    - ansible.builtin.import_tasks: ../../backup/result.yml

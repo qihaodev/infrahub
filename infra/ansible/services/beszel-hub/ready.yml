@@ -1,0 +1,8 @@
+- name: Check the existing Beszel Hub
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [../__beszel/config.yml]
+  tasks:
+    - ansible.builtin.import_tasks: verify.yml
+    - ansible.builtin.import_tasks: ../__beszel/result.yml

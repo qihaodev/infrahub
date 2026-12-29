@@ -1,0 +1,40 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	servers {
+		protocols h1
+		strict_sni_host
+	}
+}
+
+hub.infrahub.internal:8443 {
+	# Existing Hub roots have pathlen:0 and cannot authorize an intermediate.
+	tls {
+		issuer internal {
+			sign_with_root
+		}
+	}
+
+	@health {
+		host hub.infrahub.internal
+		remote_ip 127.0.0.1
+		method GET
+		path /healthz
+	}
+	@agent {
+		host hub.infrahub.internal
+		method GET
+		path /api/beszel/agent-connect
+		expression `{http.request.uri}.matches('^/api/beszel/agent-connect([?].*)?$')`
+		header_regexp connection Connection `(?i)(^|,)\s*upgrade\s*(,|$)`
+		header_regexp upgrade Upgrade `(?i)^websocket$`
+		header Sec-WebSocket-Key *
+		header Sec-WebSocket-Version 13
+	}
+	route {
+		respond @health 204
+		reverse_proxy @agent hub:8090
+		respond 403
+	}
+}

@@ -1,0 +1,48 @@
+- name: Check running Beszel version and Compose ownership
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --type=container
+      - --format
+      - !unsafe '{{.State.Running}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}}'
+      - '{{ container }}'
+  register: running
+  changed_when: false
+  failed_when: running.rc != 0 or running.stdout != 'true ' + container + ' ' + snapshot_service + ' ' + snapshot_image
+- name: Verify automation access against the running Hub before taking it offline
+  when: component == 'beszel-hub'
+  block:
+    - name: Resolve the current loopback port independently of pending configuration changes
+      ansible.builtin.command: docker port {{ container }} 8090/tcp
+      register: published
+      changed_when: false
+      failed_when: published.rc != 0 or published.stdout is not match('^127[.]0[.]0[.]1:[0-9]+$')
+    - name: Authenticate with the identity being backed up
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: ../beszel-hub/hub.py backup {{ project }} {{ published.stdout.split(':')[-1] }}
+      changed_when: false
+      no_log: true
+      diff: false
+- name: Snapshot persistent Beszel state
+  block:
+    - name: Stop Hub for a consistent database and identity snapshot
+      ansible.builtin.command:
+        argv: [docker, stop, '{{ container }}']
+      when: component == 'beszel-hub'
+    - name: Create, verify and publish snapshot
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: >-
+          ../__beszel/archive.py backup {{ project | quote }} {{ store | quote }} {{ component }}
+          {{ inventory_hostname | quote }} {{ snapshot_image | quote }}
+      register: snapshot
+      no_log: true
+      diff: false
+  always:
+    - name: Restart Hub even if backup failed
+      ansible.builtin.command:
+        argv: [docker, start, '{{ container }}']
+      when: component == 'beszel-hub'
+- ansible.builtin.import_tasks: ../../backup/result.yml

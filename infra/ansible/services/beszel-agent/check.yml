@@ -1,0 +1,5 @@
+- ansible.builtin.import_tasks: endpoint.yml
+- ansible.builtin.import_tasks: binding.yml
+  vars:
+    hub_action: check
+    binding_mode: restore

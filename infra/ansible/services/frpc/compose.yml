@@ -1,0 +1,31 @@
+services:
+  tunnel:
+    image: fatedier/frpc:v0.72.1
+    container_name: ${COMPOSE_PROJECT_NAME:?}
+    network_mode: host
+    restart: unless-stopped
+    user: '65534:65534'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    labels:
+      infrahub.frp.revision: ${FRP_REVISION:?}
+    command: [-c, /etc/frp/config.json]
+    healthcheck:
+      # The local API can respond before login; ready.py verifies the proxy registrations.
+      test:
+        - CMD
+        - env
+        - SSL_CERT_FILE=/etc/frp/admin.pem
+        - wget
+        - -qO
+        - /dev/null
+        - -Y
+        - 'off'
+        - https://127.0.0.1:${FRP_HEALTH_PORT:?}/healthz
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    volumes:
+      - ./run:/etc/frp:ro

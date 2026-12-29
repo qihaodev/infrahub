@@ -1,0 +1,101 @@
+# yaml-language-server: $schema=../../.cache/schemas/infra.schema.json
+
+# 双机综合：在 ssh_config 配置网关机 vps-1 和落地机 vps-2。
+# 替换 owner_email，按需放行端口。在仓库根目录运行 pnpm infra check，再运行 pnpm infra deploy。
+# 仅向对端放行 TCP：vps-1 → vps-2:62050（Node），vps-2 → vps-1:7000（frps）、8091（Hub）。
+# 管理页只走 SSH。客户端请求经 vps-1 的 Caddy → frps → vps-2 的 frpc → CLIProxyAPI。
+# 在仓库根目录运行：ssh -F infra/ssh_config -N -L 8080:127.0.0.1:8080 vps-1
+# 另开终端：ssh -F infra/ssh_config -N -L 8317:127.0.0.1:8317 vps-2
+# 在 vps-2 读取 /opt/infrahub/cliproxyapi/credentials/management-key，登录 http://127.0.0.1:8317/management.html。
+# 配置上游授权后，客户端使用 http://127.0.0.1:8080/v1 和客户端 API 密钥，不要使用管理密钥。
+
+# services 必填：逻辑名沿用必填的 use（服务实现名）。config 按实现填写，有默认值的参数可省略。
+services:
+  pasarguard-panel:
+    use: pasarguard-panel
+    config:
+      panel_port: 8000 # 回环管理端口，默认 8000。
+      owner_username: owner # 首次初始化的管理员名，默认 owner，密码由服务端生成。
+
+  pasarguard-node:
+    use: pasarguard-node
+    config:
+      service_port: 62050 # Panel 连接 Node 的端口，默认 62050。
+      core_config_id: 1 # 绑定的 Panel 核心配置 ID，默认 1。
+      # proxy_port: 8443 # 可选，默认不发布；配置对应入站后再发布 TCP/UDP，避开 3x-ui 的 443。
+
+  3x-ui:
+    use: 3x-ui
+    config:
+      panel_port: 2053 # 独立管理页的回环端口，默认 2053。
+      proxy_port: 443 # 代理入站端口，默认 443，按需向客户端放行。
+
+  beszel-hub:
+    use: beszel-hub
+    config:
+      owner_email: owner@example.com # 必填，首次创建管理员的邮箱。
+      app_port: 8090 # Web 回环端口，默认 8090。
+      # app_url: http://127.0.0.1:8090 # 可选，浏览器链接地址，默认使用回环地址和 app_port。
+      agent_port: 8091 # 自动部署的 .tls-proxy 端口，默认 8091，仅供 Agent 连接。
+      # hub_url: https://metrics.example.com # 可选，改用 Agent 信任的外部 HTTPS 入口时须删除 agent_port。
+
+  beszel-agent:
+    # Agent 直接挂载 Docker Socket；只读挂载不限制 Docker API 权限，须信任 Agent。
+    use: beszel-agent # 无配置参数，两台主机分别绑定同一个 Hub。
+
+  cliproxyapi:
+    use: cliproxyapi
+    config:
+      app_port: 8317 # API 和管理页共用的回环端口，默认 8317。
+
+  frps:
+    use: frps
+    config:
+      # server_addr: relay.example.com # 可选，vps-2 可达的地址，跨机默认取 vps-1 默认路由的 IPv4。
+      bind_port: 7000 # frpc 连接端口，默认 7000。
+      allow_ports: [18080] # 必填，允许 frpc 在 vps-1 回环地址上监听的端口列表。
+
+  frpc:
+    use: frpc
+    config:
+      admin_port: 7400 # frpc 本机管理端口，默认 7400。
+      proxies: # 必填，至少一条 TCP 转发规则。
+        - name: cliproxyapi # 必填，规则名不能重复。建议与被转发的服务同名。
+          local_ip: 127.0.0.1 # vps-2 上的目标地址，默认 127.0.0.1。
+          local_port: 8317 # 必填，对应 CLIProxyAPI 的 app_port。
+          remote_port: 18080 # 必填，须在 allow_ports 内，供 vps-1 上的 Caddy 访问。
+
+  caddy:
+    use: caddy
+    config:
+      # 必填，完整 Caddyfile。只转发客户端 API，管理页和管理 API 均返回 404。
+      # 如需公网 HTTPS，先配置客户端密钥、DNS 和访问控制，再将站点地址换成真实域名并删除 bind。
+      caddyfile: |
+        http://:8080 {
+          bind 127.0.0.1
+          handle /v1/* {
+            reverse_proxy 127.0.0.1:18080
+          }
+          handle {
+            respond 404
+          }
+        }
+
+# targets 必填：按 SSH 别名分配服务。依赖角色 hub、panel、server 必填，格式为「服务名@SSH 别名」。
+targets:
+  vps-1:
+    - pasarguard-panel
+    - beszel-hub
+    - beszel-agent:
+        hub: beszel-hub@vps-1
+    - frps
+    - caddy
+  vps-2:
+    - pasarguard-node:
+        panel: pasarguard-panel@vps-1
+    - 3x-ui
+    - beszel-agent:
+        hub: beszel-hub@vps-1
+    - cliproxyapi
+    - frpc:
+        server: frps@vps-1

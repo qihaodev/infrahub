@@ -1,0 +1,49 @@
+---
+- name: Check target hosts
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    # Minimal images may not have a Python interpreter until after fleet preflight.
+    - name: Verify privilege, Debian-family apt and a running systemd
+      ansible.builtin.raw: |
+        set -eu
+        test "$(id -u)" = 0 || { echo 'root privileges required' >&2; exit 1; }
+        . /etc/os-release
+        case " $ID ${ID_LIKE:-} " in
+          *' debian '*) ;;
+          *) echo "unsupported platform: $PRETTY_NAME" >&2; exit 1 ;;
+        esac
+        command -v apt-get >/dev/null
+        test "$(cat /proc/1/comm)" = systemd || { echo 'systemd required' >&2; exit 1; }
+        printf '%s (systemd)\n' "$PRETTY_NAME"
+      register: platform
+      changed_when: false
+      check_mode: false
+
+    - name: Show the identified platform
+      ansible.builtin.debug:
+        msg: '{{ platform.stdout | trim }}'
+
+    - name: Identify missing host prerequisites without Python
+      ansible.builtin.raw: |
+        /usr/bin/python3 --version >/dev/null 2>&1 || echo 'Python 3'
+        docker --version >/dev/null 2>&1 || echo 'Docker'
+        systemctl is-active --quiet docker 2>/dev/null || echo 'Docker service not running'
+        docker compose version >/dev/null 2>&1 || echo 'Compose'
+      register: prerequisites
+      changed_when: false
+      check_mode: false
+
+    - name: Hand this stage's result back to infra
+      ansible.builtin.copy:
+        content: "{{ result | to_nice_json }}\n"
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0644'
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      vars:
+        result:
+          host: '{{ inventory_hostname }}'
+          pending: '{{ prerequisites.stdout_lines }}'

@@ -1,0 +1,48 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event_name == 'push' || github.event.pull_request.state == 'open'
+    runs-on: ubuntu-latest
+    env:
+      HUSKY: '0'
+
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
+      - run: pnpm install --frozen-lockfile
+      - name: Check PR title
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" | pnpm exec commitlint
+
+      - run: python -m pip install --group infra/pyproject.toml:test ansible-core
+      - run: pnpm check
+      - name: Check Ansible playbooks
+        working-directory: infra/ansible
+        run: |
+          ansible-playbook -i targets, --syntax-check host/*.yml backup/{catalog,pull}.yml \
+            services/[!_]*/{deploy,backup,restore-check,restore}.yml services/*/ready.yml

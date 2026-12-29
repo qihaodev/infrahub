@@ -1,0 +1,20 @@
+services:
+  node:
+    image: pasarguard/node:v0.5.7
+    container_name: infrahub-${INFRAHUB_SERVICE:?}
+    restart: unless-stopped
+    env_file: ./data/node.env
+    environment:
+      SERVICE_PORT: '62050'
+      SERVICE_PROTOCOL: grpc
+    healthcheck:
+      # Panel registration follows compose up --wait; only the management listener is ready here.
+      test: [CMD-SHELL, 'nc -z -w 3 127.0.0.1 "$${SERVICE_PORT}"']
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    volumes:
+      - ./data/certs:/var/lib/pg-node/certs:ro
+    ports:
+      - '${NODE_ADDRESS:?}:${SERVICE_PORT:?}:62050/tcp'

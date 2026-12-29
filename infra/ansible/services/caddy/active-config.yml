@@ -1,0 +1,11 @@
+- name: Wait for the active configuration on the private socket
+  ansible.builtin.command:
+    cmd: >-
+      docker exec {{ container }} curl -fsS --max-time 5
+      --unix-socket {{ caddy_admin | regex_replace('^unix/', '') }} http://localhost/config/
+  register: active_config
+  until: active_config.rc == 0
+  retries: 10
+  delay: 1
+  changed_when: false
+  no_log: true

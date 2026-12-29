@@ -1,0 +1,32 @@
+- name: Validate the Caddyfile in isolation before changing the project
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network=none
+      - -i
+      - --env
+      - CADDY_ADMIN={{ caddy_admin }}
+      - '{{ caddy_image }}'
+      - caddy
+      - adapt
+      - --config
+      - '-'
+      - --adapter
+      - caddyfile
+      - --validate
+    stdin: '{{ infrahub_config.caddyfile }}'
+    stdin_add_newline: false
+  changed_when: false
+  register: candidate
+  no_log: true
+- name: Reserve the local admin socket and default storage for InfraHub
+  ansible.builtin.assert:
+    that:
+      - native.admin is not defined
+      - native.storage is not defined
+      - native.apps.http.servers | default({}) | length > 0
+    fail_msg: 'Declare at least one HTTP site and leave admin and storage at their managed defaults.'
+  vars:
+    native: '{{ candidate.stdout | from_json }}'

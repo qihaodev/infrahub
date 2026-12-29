@@ -1,0 +1,48 @@
+# Dependencies and package-manager cache
+node_modules/
+.pnpm-store/
+.venv/
+
+# Ansible local dependencies and Python caches
+.ansible/
+__pycache__/
+*.py[cod]
+.molecule/
+.pytest_cache/
+*.retry
+
+# Build output and tool caches
+dist/
+*.tsbuildinfo
+.cache/
+.vite/
+
+# Test output
+coverage/
+
+# Runtime logs
+*.log
+
+# macOS metadata
+.DS_Store
+._*
+
+# Vim/Neovim temporary files
+*.swp
+*.swo
+*.swn
+*~
+
+# Local environment overrides; keep templates versioned
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Private controller environment and backup copies
+/infra/infra.yml
+/infra/ssh_config
+.infrahub-edit/
+.infrahub-history/
+/infra/.backups/

@@ -1,0 +1,52 @@
+- name: Deploy PasarGuard Node
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [../__pasarguard/config.yml]
+  vars:
+    component: node
+    panel: '{{ infrahub_dependencies.panel }}'
+  tasks:
+    - ansible.builtin.import_tasks: network.yml
+    - ansible.builtin.import_tasks: ../__pasarguard/prepare.yml
+    - name: Publish a new Node with its pending identity and certificate
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: >-
+          node.py create {{ project }} {{ infrahub_service }}@{{ inventory_hostname }}
+          {{ panel.service }}@{{ panel.target }} {{ node_management_address | quote }}
+      when: not existing.stat.exists
+    - name: Prepare persistent Node credentials before registration
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: >-
+          node.py register {{ project }}/data {{ panel.service }}@{{ panel.target }}
+          {{ node_management_address | quote }}
+          {{ infrahub_config.service_port }} {{ infrahub_config.core_config_id }}
+      register: registration
+      changed_when: >-
+        (registration.stdout | from_json).binding is none or
+        (registration.stdout | from_json).previous_ca | length > 0
+      no_log: true
+      diff: false
+    - ansible.builtin.import_tasks: ../__pasarguard/start.yml
+    - name: Reload changed certificates
+      ansible.builtin.command:
+        cmd: docker compose restart node
+        chdir: '{{ project }}'
+      when: (registration.stdout | from_json).previous_ca | length > 0
+      no_log: true
+    - ansible.builtin.import_tasks: ../pasarguard-panel/actions/ensure-node.yml
+    - name: Persist confirmed Panel record ID
+      ansible.builtin.copy:
+        content: '{{ association.stdout }}'
+        dest: '{{ project }}/data/binding'
+        mode: '0600'
+      no_log: true
+      diff: false
+    - name: Retire previous certificate after successful reconnection
+      ansible.builtin.file:
+        path: '{{ project }}/data/{{ item }}'
+        state: absent
+      loop: [previous.pem, pending]
+    - ansible.builtin.import_tasks: ../__pasarguard/result.yml

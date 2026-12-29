@@ -1,0 +1,11 @@
+- name: Install the Caddy service definition
+  ansible.builtin.copy:
+    src: compose.yml
+    dest: '{{ instance }}/compose.yml'
+    mode: '0600'
+    backup: true
+- name: Bind the Compose project to the logical instance
+  ansible.builtin.copy:
+    content: "COMPOSE_PROJECT_NAME={{ container }}\n"
+    dest: '{{ instance }}/.env'
+    mode: '0600'

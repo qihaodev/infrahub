@@ -1,0 +1,27 @@
+---
+- name: Snapshot Xray managed by 3x-ui
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files: [config.yml]
+  tasks:
+    - ansible.builtin.import_tasks: tasks/running.yml
+
+    - name: Refuse backup when no managed x-ui container is active
+      ansible.builtin.assert:
+        that: active_panels | length > 0
+        fail_msg: No active x-ui container found in the selected 3x-ui project.
+
+    - name: Read the image reference from the running container
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, !unsafe '{{.Config.Image}}', '{{ active_panels[0] }}']
+      register: image
+      changed_when: false
+
+    - name: Publish consistent SQLite snapshot and persistent files
+      ansible.builtin.script:
+        cmd: 'scripts/archive.py backup {{ project }} {{ store }} {{ inventory_hostname | quote }} {{ image.stdout | quote }}'
+        executable: /usr/bin/python3
+      register: snapshot
+
+    - ansible.builtin.import_tasks: ../../backup/result.yml

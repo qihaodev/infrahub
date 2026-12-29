@@ -1,0 +1,24 @@
+- name: Deploy CLIProxyAPI
+  hosts: targets
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: config.yml
+    - ansible.builtin.import_tasks: target.yml
+    - name: Initialize private state only on a new installation
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: 'init.py create {{ project | quote }}'
+      when: not destination.stat.exists
+    - ansible.builtin.import_tasks: prepare.yml
+      vars:
+        instance: '{{ project }}'
+    - ansible.builtin.import_tasks: start.yml
+    - name: Report verified deployment
+      ansible.builtin.copy:
+        content: "{{ {'host': inventory_hostname, 'changed': not destination.stat.exists or panel.changed or started.changed} | to_json }}"
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      changed_when: false

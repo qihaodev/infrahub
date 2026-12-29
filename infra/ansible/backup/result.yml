@@ -1,0 +1,14 @@
+- name: Report published backup
+  ansible.builtin.debug:
+    msg: 'Backup ID: {{ backup.id }}  Path: {{ backup.path }}'
+  vars:
+    backup: '{{ snapshot.stdout | from_json }}'
+
+- name: Return successful backup result
+  ansible.builtin.copy:
+    content: "{{ {'host': inventory_hostname, 'changed': true, 'backup': snapshot.stdout | from_json} | to_json }}"
+    dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+    mode: '0600'
+  delegate_to: localhost
+  become: false
+  changed_when: false

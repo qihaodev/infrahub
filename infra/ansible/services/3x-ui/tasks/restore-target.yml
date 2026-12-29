@@ -1,0 +1,9 @@
+---
+- ansible.builtin.import_tasks: running.yml
+  vars:
+    target_policy: "{{ 'replace' if infrahub_replace | default(false) | bool else 'clean' }}"
+
+- name: Refuse to replace an active x-ui service without authorization
+  ansible.builtin.fail:
+    msg: 'Restore refused: {{ inventory_hostname }} has an active x-ui service ({{ active_panels | join(", ") }}). Use --replace only if you intend to stop and replace it.'
+  when: active_panels | length > 0 and not (infrahub_replace | default(false) | bool)

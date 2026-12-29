@@ -1,0 +1,14 @@
+- ansible.builtin.import_tasks: validate.yml
+- name: Prepare the private management panel directory
+  ansible.builtin.file:
+    path: '{{ instance }}/data/static'
+    state: directory
+    mode: '0700'
+- name: Install the pinned official management panel
+  ansible.builtin.get_url:
+    url: https://github.com/router-for-me/Cli-Proxy-API-Management-Center/releases/download/v1.29.9/management.html
+    checksum: sha256:63930daf9177d0796772922d5192db6db75cada7b6415b529a4a21c0fb5e675a
+    dest: '{{ instance }}/data/static/management.html'
+    mode: '0600'
+    timeout: 45
+  register: panel

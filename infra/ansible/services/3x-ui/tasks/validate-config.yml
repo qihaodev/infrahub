@@ -1,0 +1,10 @@
+---
+- name: Require resolved port mappings before changing the instance
+  ansible.builtin.assert:
+    that:
+      - infrahub_config | length == 2
+      - infrahub_config.panel_port is integer and 1 <= infrahub_config.panel_port <= 65535
+      - infrahub_config.proxy_port is integer and 1 <= infrahub_config.proxy_port <= 65535
+      - infrahub_config.panel_port != infrahub_config.proxy_port
+    fail_msg: Run InfraHub with a validated 3x-ui configuration.
+    quiet: true

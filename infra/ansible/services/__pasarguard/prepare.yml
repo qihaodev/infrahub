@@ -1,0 +1,24 @@
+- name: Inspect existing instance
+  ansible.builtin.stat:
+    path: '{{ project }}'
+  register: existing
+
+- name: Refuse missing identity or a different implementation
+  ansible.builtin.script:
+    cmd: '{{ playbook_dir }}/../__pasarguard/archive.py check {{ project }} {{ implementation }}'
+    executable: /usr/bin/python3
+  changed_when: false
+  when: existing.stat.exists
+
+- name: Keep existing project private
+  ansible.builtin.file:
+    path: '{{ project }}'
+    state: directory
+    mode: '0700'
+  when: existing.stat.exists
+
+- name: Ensure the parent filesystem is available for staging
+  ansible.builtin.file:
+    path: '{{ project | dirname }}'
+    state: directory
+  when: not existing.stat.exists

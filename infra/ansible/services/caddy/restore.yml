@@ -1,0 +1,66 @@
+- name: Restore Caddy storage with the current declaration
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [archive.yml]
+  tasks:
+    - ansible.builtin.import_tasks: config.yml
+    - ansible.builtin.import_tasks: target.yml
+    - ansible.builtin.import_tasks: validate.yml
+    - name: Ensure the project parent exists
+      ansible.builtin.file:
+        path: '{{ project | dirname }}'
+        state: directory
+    - name: Allocate private staging on the project filesystem
+      ansible.builtin.tempfile:
+        path: '{{ project | dirname }}'
+        state: directory
+        prefix: .restore-
+      register: staging
+    - name: Verify and install Caddy storage
+      block:
+        - name: Upload local archive and checksum
+          ansible.builtin.copy:
+            src: '{{ infrahub_file }}{{ item }}'
+            dest: '{{ staging.path }}/backup.tar.gz{{ item }}'
+            mode: '0600'
+          loop: ['', '.sha256']
+          when: infrahub_file is defined
+          diff: false
+        - name: Verify snapshot and stage data before cutover
+          ansible.builtin.script:
+            executable: /usr/bin/python3
+            cmd: 'archive.py unpack {{ source | quote }} {{ staging.path }}/instance {{ caddy_image | quote }}'
+          vars:
+            source: "{{ staging.path if infrahub_file is defined else store + '/' + infrahub_snapshot }}"
+          register: validated
+        - ansible.builtin.debug:
+            msg: 'Restoring {{ validated.stdout | trim }} to {{ infrahub_service }}@{{ inventory_hostname }}'
+        # The installed directory must be identifiable even if startup is interrupted.
+        - ansible.builtin.import_tasks: definition.yml
+          vars:
+            instance: '{{ staging.path }}/instance'
+        - ansible.builtin.import_tasks: target.yml
+        - name: Preserve the complete previous project
+          when: destination.stat.exists
+          block:
+            - ansible.builtin.import_tasks: ../../backup/reserve.yml
+            - name: Stop only the managed Caddy container
+              ansible.builtin.command:
+                argv: [docker, stop, '{{ container }}']
+              when: active.stdout != ''
+        - ansible.builtin.import_tasks: ../../backup/publish.yml
+      always:
+        - name: Remove private staging
+          ansible.builtin.file:
+            path: '{{ staging.path }}'
+            state: absent
+    - ansible.builtin.import_tasks: start.yml
+    - name: Report verified restoration
+      ansible.builtin.copy:
+        content: "{{ {'host': inventory_hostname, 'changed': true} | to_json }}"
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      changed_when: false

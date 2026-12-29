@@ -1,0 +1,71 @@
+- name: Require current Hub checks and gateway policy even for an existing dependency
+  ansible.builtin.stat:
+    path: '{{ project }}/{{ item }}'
+    checksum_algorithm: sha256
+  loop: "{{ ['hub.py', 'compose.yml'] + (['Caddyfile'] if infrahub_config.hub_url is not defined else []) }}"
+  register: installed_file
+  changed_when: false
+  failed_when: >-
+    installed_file.stat.checksum | default('') !=
+    lookup('ansible.builtin.file', playbook_dir + '/' + item, rstrip=false) | hash('sha256')
+- name: Require the managed Hub on the configured loopback endpoint
+  ansible.builtin.command:
+    cmd: docker port {{ container }} 8090/tcp
+  register: published
+  changed_when: false
+  failed_when: published.rc != 0 or published.stdout != '127.0.0.1:' ~ infrahub_config.app_port
+- name: Verify the live browser origin independently of the Agent origin
+  ansible.builtin.command:
+    argv:
+      [
+        docker,
+        inspect,
+        --type=container,
+        --format,
+        !unsafe '{{json .Config.Env}}',
+        '{{ container }}',
+      ]
+  register: browser
+  changed_when: false
+  failed_when: browser.rc != 0 or 'APP_URL=' ~ beszel_app_url not in (browser.stdout | from_json)
+  no_log: true
+- name: Require the internal gateway to be absent for an external Agent origin
+  ansible.builtin.command:
+    argv: [docker, ps, -q, --filter, 'name=^/{{ container }}[.]tls-proxy$']
+  register: unexpected_gateway
+  changed_when: false
+  failed_when: unexpected_gateway.rc != 0 or unexpected_gateway.stdout != ''
+  when: infrahub_config.hub_url is defined
+- name: Verify the internal Agent gateway
+  when: infrahub_config.hub_url is not defined
+  block:
+    - name: Require the declared Agent port
+      ansible.builtin.command:
+        cmd: docker port {{ container }}.tls-proxy 8443/tcp
+      register: gateway_port
+      changed_when: false
+      failed_when: gateway_port.rc != 0 or '0.0.0.0:' ~ (infrahub_config.agent_port | default(8091)) not in gateway_port.stdout_lines
+    - name: Require a healthy gateway and read its active revisions
+      ansible.builtin.command:
+        argv:
+          [
+            docker,
+            inspect,
+            --type=container,
+            --format,
+            !unsafe '{{if eq .State.Health.Status "healthy"}}{{json .Config.Env}}{{end}}',
+            '{{ container }}.tls-proxy',
+          ]
+      register: gateway
+      changed_when: false
+      failed_when: gateway.rc != 0 or gateway.stdout == ''
+      no_log: true
+- name: Verify Hub identity, endpoints and automation access
+  ansible.builtin.command:
+    cmd: python3 {{ project }}/hub.py ready {{ project }} {{ infrahub_config.app_port }}
+    stdin: >-
+      {{ {'config': infrahub_config, 'gateway': (gateway.stdout | from_json)
+          if infrahub_config.hub_url is not defined else []} | to_json }}
+  changed_when: false
+  no_log: true
+  diff: false

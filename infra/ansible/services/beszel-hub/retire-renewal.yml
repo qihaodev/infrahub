@@ -1,0 +1,114 @@
+- name: Require a safe instance name for the Hub renewal unit
+  ansible.builtin.assert:
+    that:
+      - infrahub_service is match('^[a-z0-9][a-z0-9_-]*\Z')
+      - project == '/opt/infrahub/' + infrahub_service
+
+- name: Retire this Hub's legacy certificate renewal units
+  vars:
+    unit: infrahub-beszel-renew-{{ infrahub_service }}
+    unit_path: /etc/systemd/system/{{ unit }}
+    # The original units have no ownership marker. Match their complete contents.
+    legacy_units:
+      timer: |
+        [Unit]
+        Description=Check Beszel Hub gateway certificate for {{ infrahub_service }}
+
+        [Timer]
+        OnCalendar=daily
+        RandomizedDelaySec=1h
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+      service: |
+        [Unit]
+        Description=Renew Beszel Hub gateway certificate for {{ infrahub_service }}
+        After=docker.service
+        ConditionPathExists=!{{ project }}/.restore-target
+        ConditionPathExists=!{{ project }}/.bootstrap
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory={{ project }}
+        ExecStart=/usr/bin/python3 -I tls.py renew {{ project }}
+        UMask=0077
+        TimeoutStartSec=10min
+  block:
+    - name: Inspect both unit files before changing either
+      ansible.builtin.stat:
+        path: '{{ unit_path }}.{{ item }}'
+        follow: false
+        checksum_algorithm: sha256
+      loop: [timer, service]
+      register: renewal_files
+    - name: Refuse to retire foreign or modified renewal units
+      ansible.builtin.assert:
+        that:
+          - item.stat.isreg
+          - item.stat.checksum == legacy_units[item.item] | hash('sha256')
+      loop: '{{ renewal_files.results }}'
+      loop_control:
+        label: '{{ item.item }}'
+      when: item.stat.exists
+    - name: Reject redirected units and local overrides
+      ansible.builtin.command: >-
+        systemctl show --all --property=FragmentPath,DropInPaths,ActiveState {{ unit }}.{{ item.item }}
+      loop: '{{ renewal_files.results }}'
+      loop_control:
+        label: '{{ item.item }}'
+      register: renewal_units
+      changed_when: false
+      failed_when: >-
+        renewal_units.rc != 0 or
+        'DropInPaths=' not in renewal_units.stdout_lines or
+        ('FragmentPath=' not in renewal_units.stdout_lines and
+         'FragmentPath=' + unit_path + '.' + item.item not in renewal_units.stdout_lines) or
+        (not item.stat.exists and 'ActiveState=inactive' not in renewal_units.stdout_lines and
+         'ActiveState=failed' not in renewal_units.stdout_lines)
+    # The obsolete gateway mounts all of run/. It must be gone before Caddy receives ca.key.
+    - name: Drain renewals before retiring the old gateway
+      block:
+        - name: Pause the renewal timer
+          ansible.builtin.systemd_service:
+            name: '{{ unit }}.timer'
+            state: stopped
+          when: renewal_files.results[0].stat.exists
+        - name: Let any running oneshot finish without interrupting Compose
+          ansible.builtin.command: systemctl show --property=ActiveState --value {{ unit }}.service
+          register: renewal_status
+          changed_when: false
+          until: renewal_status.rc == 0 and renewal_status.stdout in ['inactive', 'failed']
+          retries: 120
+          delay: 5
+          when: renewal_files.results[1].stat.exists
+        - ansible.builtin.import_tasks: ../__beszel/retire-proxy.yml
+          vars:
+            legacy_service: tls
+      rescue:
+        - name: Resume renewal if the previous gateway could not be retired
+          ansible.builtin.systemd_service:
+            name: '{{ unit }}.timer'
+            state: started
+          when: "'ActiveState=active' in renewal_units.results[0].stdout_lines"
+        - ansible.builtin.fail:
+            msg: 'Could not retire the previous Beszel TLS gateway.'
+    - name: Disable renewal on reboot
+      ansible.builtin.systemd_service:
+        name: '{{ unit }}.timer'
+        enabled: false
+      when: renewal_files.results[0].stat.exists
+    - name: Remove only verified renewal units
+      ansible.builtin.file:
+        path: '{{ item.stat.path }}'
+        state: absent
+      loop: '{{ renewal_files.results }}'
+      loop_control:
+        label: '{{ item.item }}'
+      when: item.stat.exists
+      register: retired_units
+    # A previous run may have removed both files but missed the reload.
+    - name: Forget retired units before changing the project
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: retired_units.changed or unit_path in (renewal_units.results | map(attribute='stdout') | join)

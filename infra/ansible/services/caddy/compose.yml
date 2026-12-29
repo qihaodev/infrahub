@@ -1,0 +1,24 @@
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:?}
+    network_mode: host
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    environment:
+      CADDY_ADMIN: unix//run/caddy-admin.sock
+    healthcheck:
+      # Site addresses vary; never log the active configuration in Docker health history.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS --max-time 4 --noproxy '*' --unix-socket "$${CADDY_ADMIN#unix/}"
+          -o /dev/null http://localhost/config/apps/http/servers
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    volumes:
+      - ./conf:/etc/caddy:ro
+      - ./data:/data
+    tmpfs: [/config, /run]

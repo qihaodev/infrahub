@@ -1,0 +1,12 @@
+- name: Restore Node identity
+  hosts: targets
+  become: true
+  gather_facts: false
+  vars_files: [../__pasarguard/config.yml]
+  vars:
+    component: node
+  tasks:
+    - ansible.builtin.import_tasks: ../__pasarguard/target.yml
+    - ansible.builtin.import_tasks: network.yml
+    - ansible.builtin.import_tasks: ../__pasarguard/restore.yml
+- ansible.builtin.import_playbook: deploy.yml

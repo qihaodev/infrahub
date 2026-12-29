@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../.cache/schemas/infra.schema.json
+
+# 在 ssh_config 配置 vps-1，仓库根目录运行 pnpm infra deploy。
+# 建立面板隧道：ssh -F infra/ssh_config -N -L 2053:127.0.0.1:2053 vps-1
+# 浏览器访问 http://127.0.0.1:2053/，如已设置面板路径则追加该路径。
+services:
+  3x-ui:
+    use: 3x-ui # 必填，指定服务实现。
+    config: # 可选；两个端口均为 1–65535 的整数，不能相同。
+      # 可选，默认 2053。仅在主机回环地址发布面板，映射到容器 TCP 2053。
+      panel_port: 2053
+      # 可选，默认 443。对外发布的 TCP 端口；需在面板中创建监听容器 TCP 443 的入站。
+      proxy_port: 443
+
+targets: # 必填，将逻辑服务绑定到目标主机。
+  vps-1:
+    - 3x-ui

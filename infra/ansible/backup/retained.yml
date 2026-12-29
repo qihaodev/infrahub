@@ -1,0 +1,14 @@
+# Metadata delivery must not interrupt installation after the previous project has moved.
+- name: Report the previous project location
+  block:
+    - name: Save retention path independently of the stage success marker
+      ansible.builtin.copy:
+        content: '{{ retained_project }}'
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.retained'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      changed_when: false
+  rescue:
+    - ansible.builtin.debug:
+        msg: 'WARNING: Could not save the retention path. Previous project: {{ retained_project }}. Continuing restore.'

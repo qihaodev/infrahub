@@ -1,0 +1,117 @@
+- name: Install the Hub API client
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/hub.py'
+    dest: '{{ project }}/hub.py'
+    mode: '0600'
+- name: Find a temporary Hub left by an interrupted bootstrap
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - -aq
+      - --filter
+      - 'label=infrahub.beszel.bootstrap={{ container }}'
+      - --filter
+      - 'label=com.docker.compose.project={{ container }}'
+  register: temporary_hubs
+  changed_when: false
+- name: Stop only this project's leftover bootstrap containers
+  ansible.builtin.command:
+    argv: [docker, stop, '{{ item }}']
+  loop: '{{ temporary_hubs.stdout_lines }}'
+- name: Initialize the first administrator outside the reverse proxy's upstream
+  when: beszel_initializing
+  block:
+    - name: Start a temporary Hub on an ephemeral loopback port
+      ansible.builtin.command:
+        cmd: docker compose run -d --rm --no-deps --label infrahub.beszel.bootstrap={{ container }} -p 127.0.0.1::8090 hub
+        chdir: '{{ project }}'
+      environment:
+        COMPOSE_PROJECT_NAME: '{{ container }}'
+        APP_PORT: '{{ infrahub_config.app_port }}'
+        APP_URL: '{{ beszel_app_url }}'
+      register: bootstrap_hub
+    - name: Resolve the bootstrap endpoint
+      ansible.builtin.command:
+        cmd: docker port {{ bootstrap_hub.stdout | trim }} 8090/tcp
+      register: bootstrap_port
+      changed_when: false
+    - name: Create the owner and separate automation account
+      ansible.builtin.command:
+        cmd: python3 {{ project }}/hub.py init {{ project }} {{ bootstrap_port.stdout.split(':')[-1] }}
+        stdin: "{{ {'config': infrahub_config} | to_json }}"
+      no_log: true
+      diff: false
+    - ansible.builtin.debug:
+        msg: >-
+          On {{ inventory_hostname }}, use sudo cat {{ project }}/data/owner.json for first login.
+          Beszel admin and PocketBase superuser start with the same credentials.
+          Change BOTH passwords separately, then remove the file.
+  always:
+    - name: Stop only the temporary Hub
+      ansible.builtin.command:
+        cmd: docker stop {{ bootstrap_hub.stdout | trim }}
+      when: bootstrap_hub is succeeded
+- name: Remove bootstrap credentials left after identity publication
+  ansible.builtin.file:
+    path: '{{ project }}/.accounts'
+    state: absent
+- name: Require the original Hub database and signing key
+  ansible.builtin.stat:
+    path: '{{ project }}/data/hub/{{ item }}'
+  loop: [data.db, id_ed25519]
+  register: hub_file
+  failed_when: not hub_file.stat.isreg | default(false) or hub_file.stat.size == 0
+- name: Install the internal gateway policy and certificate helper
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/{{ item }}'
+    dest: '{{ project }}/{{ item }}'
+    mode: '0600'
+  loop: [Caddyfile, tls.py]
+  when: infrahub_config.hub_url is not defined
+- name: Bind Caddy to the Hub's persistent root
+  ansible.builtin.command:
+    argv:
+      [
+        python3,
+        '{{ project }}/tls.py',
+        '{{ project }}',
+        "{{ snapshot_services['tls-proxy'].image }}",
+      ]
+  register: gateway_tls
+  changed_when: gateway_tls.rc == 0 and (gateway_tls.stdout | from_json).changed
+  when: infrahub_config.hub_url is not defined
+- name: Configure the initialized Hub and Agent endpoint
+  ansible.builtin.copy:
+    dest: '{{ project }}/.env'
+    mode: '0600'
+    content: |
+      COMPOSE_PROJECT_NAME={{ container }}
+      APP_URL={{ beszel_app_url }}
+      APP_PORT={{ infrahub_config.app_port }}
+      HUB_URL={{ infrahub_config.hub_url | default('') }}
+      AGENT_PORT={{ infrahub_config.agent_port | default(8091) }}
+      {% if infrahub_config.hub_url is not defined %}
+      CA_REVISION={{ (gateway_tls.stdout | from_json).revision }}
+      POLICY_REVISION={{ lookup('ansible.builtin.file', playbook_dir + '/Caddyfile', rstrip=false) | hash('sha256') }}
+      {% endif %}
+- name: Retire only this project's internal gateway for an external Agent origin
+  ansible.builtin.command:
+    cmd: docker compose --profile internal rm --stop --force tls-proxy
+    chdir: '{{ project }}'
+  register: retired
+  changed_when: "'Removed' in retired.stderr"
+  when: infrahub_config.hub_url is defined
+- name: Start the initialized Hub
+  ansible.builtin.command:
+    cmd: docker compose {{ '--profile internal' if infrahub_config.hub_url is not defined else '' }} up -d --wait
+    chdir: '{{ project }}'
+  register: started
+  changed_when: "'Started' in started.stderr"
+- ansible.builtin.import_tasks: verify.yml
+- name: Discard obsolete leaf files after the gateway is verified
+  ansible.builtin.file:
+    path: '{{ project }}/{{ item }}'
+    state: absent
+  loop: [run/server.pem, run/server.key, .tls-renewal]
+  when: infrahub_config.hub_url is not defined

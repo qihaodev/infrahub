@@ -1,0 +1,31 @@
+- name: Inspect restore destination without following links
+  ansible.builtin.stat:
+    path: '{{ project }}'
+    follow: false
+  register: destination
+- name: Check existing tunnel ownership and image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - -a
+      - --filter
+      - name=^/{{ container }}$
+      - --format
+      - !unsafe '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.project.working_dir"}} {{.Image}}'
+  register: active
+  changed_when: false
+- name: Refuse occupied targets without --replace or unrelated containers
+  ansible.builtin.assert:
+    that:
+      - not destination.stat.exists or (destination.stat.isdir | default(false) and infrahub_replace | default(false) | bool)
+      - not active.stdout or (destination.stat.exists and active.stdout == container + ' tunnel ' + project + ' ' + snapshot_image)
+    fail_msg: 'Restore refused: check instance ownership, version and --replace.'
+- name: Require a managed project of the declared implementation before replacement
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: '{{ playbook_dir }}/../__frp/identity.py destination {{ component }} {{ project }} {{ frp_instance }}'
+  when: destination.stat.exists
+  changed_when: false
+  no_log: true
+  diff: false

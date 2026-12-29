@@ -1,0 +1,5 @@
+- ansible.builtin.import_tasks: target.yml
+- name: Require explicit replacement of an existing project
+  ansible.builtin.assert:
+    that: not destination.stat.exists or infrahub_replace | default(false) | bool
+    fail_msg: 'Restore refused: use --replace to replace an existing CLIProxyAPI project.'

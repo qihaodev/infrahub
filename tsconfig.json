@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  },
+  "include": ["infra/vitest.config.ts", "infra/src/**/*.ts", "infra/tests/**/*.ts"]
+}

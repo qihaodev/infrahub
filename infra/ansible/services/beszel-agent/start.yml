@@ -1,0 +1,67 @@
+- name: Install private gateway trust only for the Agent
+  when: beszel_hub.config.hub_url is not defined
+  block:
+    - name: Install the verified CA outside persistent data
+      ansible.builtin.copy:
+        content: '{{ gateway_ca.stdout | from_json }}'
+        dest: '{{ project }}/ca.pem'
+        mode: '0644'
+    - name: Install the private gateway Compose overlay
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/internal.yml'
+        dest: '{{ project }}/internal.yml'
+        mode: '0600'
+- name: Remove private gateway settings when using an explicit origin
+  ansible.builtin.file:
+    path: '{{ project }}/{{ item }}'
+    state: absent
+  loop: [internal.yml, ca.pem]
+  when: beszel_hub.config.hub_url is defined
+- name: Configure the Agent
+  ansible.builtin.copy:
+    dest: '{{ project }}/.env'
+    mode: '0600'
+    content: |
+      COMPOSE_PROJECT_NAME={{ container }}
+      {% if beszel_hub.config.hub_url is not defined %}
+      COMPOSE_FILE=compose.yml:internal.yml
+      GATEWAY_ADDRESS={{ beszel_gateway_address }}
+      GATEWAY_CA_REVISION={{ gateway_ca.stdout | from_json | hash('sha256') }}
+      {% endif %}
+      HUB_URL={{ beszel_hub.config.hub_url | default(beszel_gateway_url) }}
+      CA_SOURCE={{ '/etc/ssl/certs/ca-certificates.crt' if beszel_hub.config.hub_url is defined else './ca.pem' }}
+- name: Install the Agent identity helper
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/agent.py'
+    dest: '{{ project }}/agent.py'
+    mode: '0600'
+- name: Persist the assigned system before starting the Agent
+  ansible.builtin.command:
+    cmd: python3 {{ project }}/agent.py install {{ project }}/data {{ beszel_instance }} {{ beszel_reference }}
+    stdin: '{{ association.stdout }}'
+  register: installed
+  changed_when: installed.stdout == 'true'
+  no_log: true
+  diff: false
+- name: Start the outbound Agent
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait
+    chdir: '{{ project }}'
+  register: started
+  changed_when: "'Started' in started.stderr"
+- ansible.builtin.import_tasks: ../__beszel/retire-proxy.yml
+  vars:
+    legacy_service: proxy
+- ansible.builtin.import_tasks: binding.yml
+  vars:
+    beszel_data: '{{ project }}/data'
+    hub_action: confirm
+    binding_mode: existing
+- name: Compare the local fingerprint with the online system
+  ansible.builtin.command:
+    cmd: python3 {{ project }}/agent.py confirm {{ project }}/data
+    stdin: '{{ association.stdout }}'
+  register: confirmed
+  changed_when: confirmed.stdout == 'true'
+  no_log: true
+  diff: false

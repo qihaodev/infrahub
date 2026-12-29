@@ -1,0 +1,59 @@
+- name: Resolve and verify the private Agent gateway
+  when: beszel_hub.config.hub_url is not defined
+  vars:
+    gateway_port: '{{ beszel_hub.config.agent_port | default(8091) }}'
+  block:
+    - name: Discover the Hub's default IPv4 address
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min', network]
+        filter: ansible_default_ipv4
+      delegate_to: '{{ beszel_hub.target }}'
+      delegate_facts: true
+      register: hub_network
+      when: beszel_hub.target != inventory_hostname
+    - name: Resolve the gateway from the host-networked Agent
+      ansible.builtin.set_fact:
+        beszel_gateway_address: >-
+          {{ '127.0.0.1' if beszel_hub.target == inventory_hostname
+             else hub_network.ansible_facts.ansible_default_ipv4.address | default('') }}
+        beszel_gateway_url: 'https://hub.infrahub.internal:{{ gateway_port }}'
+    - name: Require a usable Hub address
+      ansible.builtin.assert:
+        that: beszel_gateway_address | length > 0
+        fail_msg: 'No default IPv4 address on {{ beszel_hub.target }}. Set {{ beszel_hub.service }}.config.hub_url explicitly.'
+    - name: Export only the public CA pinned by the Hub identity
+      ansible.builtin.command:
+        chdir: '/opt/infrahub/{{ beszel_hub.service }}'
+        argv:
+          - python3
+          - -c
+          - |
+            import hashlib, json
+            from pathlib import Path
+
+            expected = json.loads(Path('data/identity.json').read_bytes())['ca_sha256']
+            cert = Path('run/ca.pem').read_bytes()
+            if hashlib.sha256(cert).hexdigest() != expected:
+                raise ValueError('Unexpected Hub gateway CA')
+            print(json.dumps(cert.decode('ascii')))
+      delegate_to: '{{ beszel_hub.target }}'
+      register: gateway_ca
+      changed_when: false
+      no_log: true
+    - name: Verify the gateway certificate from the Agent before registration
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import socket, ssl, sys
+
+            context = ssl.create_default_context(cadata=sys.stdin.read())
+            with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=5) as connection:
+                with context.wrap_socket(connection, server_hostname='hub.infrahub.internal'):
+                    pass
+          - '{{ beszel_gateway_address }}'
+          - '{{ gateway_port }}'
+        stdin: '{{ gateway_ca.stdout | from_json }}'
+        stdin_add_newline: false
+      changed_when: false

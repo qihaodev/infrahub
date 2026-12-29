@@ -1,0 +1,3 @@
+snapshot_services: "{{ (lookup('ansible.builtin.file', playbook_dir + '/compose.yml') | from_yaml).services }}"
+snapshot_service: "{{ 'hub' if component == 'beszel-hub' else 'agent' }}"
+snapshot_image: '{{ snapshot_services[snapshot_service].image }}'

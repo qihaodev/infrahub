@@ -1,0 +1,18 @@
+- name: Verify an existing Panel without deploying it
+  hosts: targets
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Check automation access to the declared Panel
+      ansible.builtin.command:
+        argv:
+          [
+            python3,
+            '/opt/infrahub/{{ infrahub_service }}/panel.py',
+            ready,
+            '{{ infrahub_service }}',
+            '{{ infrahub_config.panel_port }}',
+          ]
+      changed_when: false
+      no_log: true
+    - ansible.builtin.import_tasks: ../__pasarguard/result.yml

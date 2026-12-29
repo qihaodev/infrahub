@@ -1,0 +1,27 @@
+services:
+  tunnel:
+    image: fatedier/frps:v0.72.1
+    container_name: ${COMPOSE_PROJECT_NAME:?}
+    network_mode: host
+    restart: unless-stopped
+    user: '65534:65534'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    labels:
+      infrahub.frp.revision: ${FRP_REVISION:?}
+    command: [-c, /etc/frp/config.json]
+    healthcheck:
+      # Host networking exposes other listeners; require the frps entrypoint's socket.
+      test:
+        - CMD-SHELL
+        - >-
+          netstat -lntp | awk -v port='${FRP_HEALTH_PORT:?}'
+          '($$4 == "0.0.0.0:" port || $$4 == ":::" port) && $$6 == "LISTEN" && $$7 == "1/frps" { found = 1 }
+          END { exit !found }'
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    volumes:
+      - ./run:/etc/frp:ro

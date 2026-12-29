@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../.cache/schemas/infra.schema.json
+
+# 在 ssh_config 配置 vps-1，仓库根目录运行 pnpm infra deploy。
+# Caddy 使用主机网络。本例仅监听回环地址，在目标机运行 curl http://127.0.0.1:8080/ 应返回 OK。
+services:
+  caddy:
+    use: caddy # 必填，指定服务实现。
+    config: # 必填，提供站点配置。
+      # 必填，无默认值。用 | 保留完整 Caddyfile 的换行，至少声明一个 HTTP 站点。
+      # 管理接口和存储由 InfraHub 管理，不要设置 admin 或 storage。
+      caddyfile: |
+        http://127.0.0.1:8080 {
+          bind 127.0.0.1
+          respond "OK" 200
+        }
+
+targets: # 必填，将逻辑服务绑定到目标主机。
+  vps-1:
+    - caddy

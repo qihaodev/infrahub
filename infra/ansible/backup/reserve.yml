@@ -1,0 +1,8 @@
+- name: Check atomic exchange support and reserve private retention before stopping containers
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: '../../backup/cutover.py reserve {{ project | quote }}'
+  register: retention
+- name: Report the cutover destination before stopping the service
+  ansible.builtin.debug:
+    msg: 'Previous project destination after successful exchange: {{ retention.stdout | trim }}. No automatic rollback.'

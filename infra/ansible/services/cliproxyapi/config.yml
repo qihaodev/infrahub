@@ -1,0 +1,9 @@
+- name: Resolve the managed CLIProxyAPI project
+  ansible.builtin.set_fact:
+    project: '/opt/infrahub/{{ infrahub_service }}'
+    container: 'infrahub-{{ infrahub_service }}'
+    cpa_image: '{{ definition.image }}'
+    cpa_health_timeout: 90
+    app_port: '{{ infrahub_config.app_port | default(8317) }}'
+  vars:
+    definition: "{{ (lookup('ansible.builtin.file', playbook_dir + '/compose.yml') | from_yaml).services.cliproxyapi }}"

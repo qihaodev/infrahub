@@ -1,0 +1,46 @@
+- name: Inspect restore destination without following links
+  ansible.builtin.stat:
+    path: '{{ project }}'
+  register: destination
+- name: Check existing container ownership and version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - -a
+      - --filter
+      - name=^/{{ container }}$
+      - --format
+      - !unsafe '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.project.working_dir"}} {{.Image}}'
+  register: active
+  changed_when: false
+- name: Refuse occupied targets without --replace or unrelated containers
+  ansible.builtin.assert:
+    that:
+      - not destination.stat.exists or (destination.stat.isdir | default(false) and infrahub_replace | default(false) | bool)
+      - not active.stdout or (destination.stat.exists and active.stdout == container + ' ' + component + ' ' + project + ' ' + image)
+    fail_msg: 'Restore refused: check instance ownership, version and --replace.'
+- name: Verify managed project ownership even if the container has been removed
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: '{{ playbook_dir }}/../__pasarguard/archive.py destination {{ project }} {{ compose_digest }}'
+  vars:
+    compose_digest: "{{ lookup('ansible.builtin.file', playbook_dir + '/compose.yml', rstrip=false) | hash('sha256') }}"
+  when: destination.stat.exists
+  changed_when: false
+- name: Verify declared Panel is available before restoring Node data
+  ansible.builtin.command:
+    argv:
+      [
+        python3,
+        '/opt/infrahub/{{ provider.service }}/panel.py',
+        ready,
+        '{{ provider.service }}',
+        '{{ provider.config.panel_port }}',
+      ]
+  vars:
+    provider: '{{ infrahub_dependencies.panel }}'
+  delegate_to: '{{ infrahub_dependencies.panel.target | default(inventory_hostname) }}'
+  when: component == 'node'
+  changed_when: false
+  no_log: true

@@ -1,0 +1,44 @@
+---
+- name: Check for an existing Compose definition even when the project is down
+  ansible.builtin.stat:
+    path: '{{ project }}/compose.yml'
+    get_checksum: false
+  register: existing_definition
+
+- name: Verify the existing project without executing its Compose configuration
+  when: existing_definition.stat.exists
+  block:
+    - ansible.builtin.assert:
+        that: existing_definition.stat.isreg
+        fail_msg: 'Unsafe Compose definition in {{ project }}.'
+
+    - ansible.builtin.slurp:
+        src: '{{ project }}/compose.yml'
+      register: existing_compose
+      no_log: true
+
+    - name: Require the managed 3x-ui service and persistent mounts, allowing image upgrades
+      ansible.builtin.assert:
+        that:
+          - current.name == expected.name
+          - current.services.keys() | list == ['x-ui']
+          - current.services['x-ui'].container_name == expected.services['x-ui'].container_name
+          - current.services['x-ui'].image is match('^ghcr[.]io/mhsanaei/3x-ui[:@]')
+          - current.services['x-ui'].volumes == expected.services['x-ui'].volumes
+        fail_msg: 'Refusing an unrelated Compose project in {{ project }}.'
+      vars:
+        current: '{{ existing_compose.content | b64decode | from_yaml }}'
+        expected: "{{ lookup('ansible.builtin.file', playbook_dir + '/compose.yml') | from_yaml }}"
+
+- name: Verify destination ownership and inspect running and stopped containers
+  ansible.builtin.script:
+    cmd: >-
+      scripts/archive.py check-target {{ project | quote }} {{ target_policy | default('deploy') }}
+      {{ 'managed' if existing_definition.stat.exists else 'unknown' }}
+    executable: /usr/bin/python3
+  register: checked_target
+  changed_when: false
+
+- name: Collect only running managed container IDs
+  ansible.builtin.set_fact:
+    active_panels: '{{ checked_target.stdout | from_json }}'

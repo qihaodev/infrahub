@@ -1,0 +1,94 @@
+- ansible.builtin.import_tasks: target.yml
+- name: Ensure staging filesystem is available
+  ansible.builtin.file:
+    path: '{{ project | dirname }}'
+    state: directory
+- name: Stage privately on the destination filesystem
+  ansible.builtin.tempfile:
+    path: '{{ project | dirname }}'
+    state: directory
+    prefix: .restore-
+  register: staging
+- name: Verify backup before changing the destination
+  vars:
+    internal_gateway: "{{ component == 'beszel-hub' and infrahub_config.hub_url is not defined }}"
+  block:
+    - name: Upload selected local archive and checksum
+      ansible.builtin.copy:
+        src: '{{ infrahub_file }}{{ item }}'
+        dest: '{{ staging.path }}/backup.tar.gz{{ item }}'
+        mode: '0600'
+      loop: ['', '.sha256']
+      when: infrahub_file is defined
+      diff: false
+    - name: Verify archive compatibility and stage persistent state
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: >-
+          ../__beszel/archive.py unpack {{ source | quote }} {{ staging.path }}/instance
+          {{ component }} {{ snapshot_image | quote }} {{ infrahub_config.owner_email | default('') | quote }}
+      vars:
+        source: "{{ staging.path if infrahub_file is defined else store + '/' + infrahub_snapshot }}"
+      register: validated
+      no_log: true
+      diff: false
+    - name: Report source and destination
+      ansible.builtin.debug:
+        msg: 'Restoring {{ validated.stdout | trim }} to {{ beszel_instance }}'
+    - ansible.builtin.include_tasks: ../beszel-agent/check.yml
+      vars:
+        beszel_data: '{{ staging.path }}/instance/data'
+      when: component == 'beszel-agent'
+    - name: Verify the staged root before switching to the internal gateway
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: ../beszel-hub/tls.py check-restore {{ staging.path }}/instance
+      when: internal_gateway
+      changed_when: false
+      no_log: true
+      diff: false
+    - name: Prepare declared images before cutover
+      ansible.builtin.command:
+        argv: [docker, image, inspect, --format, !unsafe '{{.Id}}', '{{ item }}']
+      loop: >-
+        {{ [snapshot_image, snapshot_services['tls-proxy'].image] if internal_gateway else [snapshot_image] }}
+      register: local_images
+      changed_when: false
+      failed_when: false
+    - name: Pull missing images before cutover
+      ansible.builtin.command:
+        argv: [docker, pull, '{{ item.item }}']
+      loop: '{{ local_images.results }}'
+      loop_control:
+        label: '{{ item.item }}'
+      when: item.rc != 0
+    - name: Record destination ownership before installing staged data
+      ansible.builtin.copy:
+        dest: '{{ staging.path }}/instance/.restore-target'
+        content: '{{ beszel_instance }}'
+        mode: '0600'
+    - ansible.builtin.import_tasks: target.yml
+    - ansible.builtin.import_tasks: ../../backup/reserve.yml
+      when: destination.stat.exists
+    - ansible.builtin.include_tasks: ../beszel-hub/retire-renewal.yml
+      when: component == 'beszel-hub'
+    - name: Stop only verified Beszel containers
+      ansible.builtin.command:
+        argv: [docker, stop, '{{ item.stdout }}']
+      loop: '{{ active.results }}'
+      loop_control:
+        label: '{{ item.item }}'
+      when: destination.stat.exists and item.stdout != ''
+    - ansible.builtin.import_tasks: ../../backup/publish.yml
+  always:
+    - name: Remove private staging
+      ansible.builtin.file:
+        path: '{{ staging.path }}'
+        state: absent
+- ansible.builtin.import_tasks: ../__beszel/deploy.yml
+  vars:
+    beszel_restore: true
+- name: Clear the restore marker after successful deployment
+  ansible.builtin.file:
+    path: '{{ project }}/.restore-target'
+    state: absent

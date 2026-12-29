@@ -1,0 +1,50 @@
+- name: Fetch the published pair as the SSH login
+  vars:
+    published: '{{ backup_store }}/{{ snapshot_id }}'
+    needs_copy: "{{ ssh_uid.stdout != '0' }}"
+  no_log: true
+  diff: false
+  block:
+    - name: Prepare a private copy for a non-root login
+      when: needs_copy
+      become: true
+      block:
+        - name: Reserve a root-only directory on disk
+          ansible.builtin.tempfile:
+            state: directory
+            path: '{{ pull_tmp }}'
+            prefix: .infrahub-pull-
+          register: pull_dir
+
+        - name: Copy both files before granting access to the directory
+          ansible.builtin.command:
+            argv:
+              - install
+              - -m
+              - '0600'
+              - -o
+              - '{{ ssh_uid.stdout }}'
+              - '{{ published }}/backup.tar.gz'
+              - '{{ published }}/backup.tar.gz.sha256'
+              - '{{ pull_dir.path }}'
+
+        - name: Hand the private directory to the SSH login
+          ansible.builtin.file:
+            path: '{{ pull_dir.path }}'
+            owner: '{{ ssh_uid.stdout }}'
+            mode: '0700'
+
+    - name: Fetch directly without privilege escalation or buffered SSH fallback
+      infrahub_fetch_snapshot:
+        src: '{{ pull_dir.path if needs_copy else published }}'
+        dest: '{{ infrahub_staging }}/{{ snapshot_id }}'
+      become: false
+      vars:
+        ansible_ssh_transfer_method: sftp
+  always:
+    - name: Remove the private copy even after a partial copy or transfer failure
+      ansible.builtin.file:
+        path: '{{ pull_dir.path }}'
+        state: absent
+      become: true
+      when: pull_dir.path is defined

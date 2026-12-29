@@ -1,0 +1,29 @@
+name: 'infrahub-${INFRAHUB_SERVICE:?missing INFRAHUB_SERVICE}'
+services:
+  # 3x-ui runs the web panel and manages Xray-core in this same container.
+  x-ui:
+    container_name: 'infrahub-${INFRAHUB_SERVICE:?missing INFRAHUB_SERVICE}'
+    image: ghcr.io/mhsanaei/3x-ui:v3.12.0@sha256:5c7afa4188dcc2220b3f8a19993b0a8c8f9ff1804803259d3dad2595bc7c9ed5
+    restart: unless-stopped
+    environment:
+      XUI_ENABLE_FAIL2BAN: 'false'
+      XUI_PORT: '2053'
+    healthcheck:
+      # Match the deployment probe: a custom panel base path can hide / with a 404.
+      test:
+        - CMD-SHELL
+        - >-
+          status=$$(curl -sS --max-time 4 --noproxy '*' -o /dev/null
+          -w '%{http_code}' "http://127.0.0.1:$${XUI_PORT}/") || exit 1;
+          case "$$status" in 200|301|302|307|308|404) exit 0 ;; *) exit 1 ;; esac
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    ports:
+      - '127.0.0.1:${PANEL_PORT:?missing PANEL_PORT}:2053'
+      - '${PROXY_PORT:?missing PROXY_PORT}:443/tcp'
+    volumes:
+      - ./db:/etc/x-ui
+      - ./cert:/root/cert
+      - ./acme:/root/.acme.sh

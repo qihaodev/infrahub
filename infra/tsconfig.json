@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "repotask.config.ts",
+    "vitest.config.ts",
+    "src/**/*.ts",
+    "cli/**/*.ts",
+    "tests/**/*.ts"
+  ]
+}

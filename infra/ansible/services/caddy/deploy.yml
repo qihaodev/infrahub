@@ -1,0 +1,26 @@
+- name: Deploy Caddy
+  hosts: targets
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: config.yml
+    - ansible.builtin.import_tasks: validate.yml
+    - name: Check the project location before writing files
+      ansible.builtin.stat:
+        path: '{{ project }}'
+      register: existing
+    - name: Refuse to adopt an unrelated project
+      ansible.builtin.script:
+        executable: /usr/bin/python3
+        cmd: 'archive.py check {{ project }} {{ container }}'
+      when: existing.stat.exists
+      changed_when: false
+    - ansible.builtin.import_tasks: start.yml
+    - name: Report verified deployment
+      ansible.builtin.copy:
+        content: "{{ {'host': inventory_hostname, 'changed': started.changed or seeded.changed or installed.changed or reloaded.changed} | to_json }}"
+        dest: '{{ infrahub_result_dir }}/{{ inventory_hostname }}.json'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      changed_when: false

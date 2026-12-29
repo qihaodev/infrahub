@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=../../.cache/schemas/infra.schema.json
+
+# 在 ssh_config 配置 vps-1、vps-2，仓库根目录运行 pnpm infra deploy。
+# 仅允许 vps-1 的 Panel 访问 vps-2 默认路由 IPv4 的 TCP 62050。
+# 本地访问面板：ssh -F infra/ssh_config -N -L 8000:127.0.0.1:8000 vps-1，再打开 http://127.0.0.1:8000。
+# 首次登录凭据在 vps-1 的 /opt/infrahub/pasarguard-panel/owner.json，改密后删除该文件。
+services: # 必填：声明服务；use 必填，指定实现。两者的 config 均可省略。
+  pasarguard-panel:
+    use: pasarguard-panel
+    config:
+      panel_port: 8000 # 可选，默认 8000；面板仅监听 vps-1 回环地址。
+      # 首次初始化时自动生成密码。用户名限 3～32 位英文字母、数字或下划线，不能用 infrahub（忽略大小写）。
+      owner_username: owner # 可选，默认 owner；初始管理员用户名。
+
+  pasarguard-node:
+    use: pasarguard-node
+    config:
+      service_port: 62050 # 可选，默认 62050；Node 接收 Panel 管理连接的 gRPC 端口。
+      core_config_id: 1 # 可选，默认 1；注册节点时使用的面板核心配置 ID。
+      # proxy_port: 8443 # 可选，默认不发布；先配置同端口入站，再向客户端开放 vps-2 的 TCP 和 UDP。
+
+targets: # 必填：按 SSH 别名部署实例。
+  vps-1: [pasarguard-panel]
+  vps-2:
+    - pasarguard-node:
+        panel: pasarguard-panel@vps-1 # 必填：节点注册到的面板，格式为 服务名@主机别名。

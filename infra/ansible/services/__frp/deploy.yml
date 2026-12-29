@@ -1,0 +1,88 @@
+- name: Ensure certificate and socket utilities are installed
+  ansible.builtin.apt:
+    name: [openssl, iproute2]
+    state: present
+- name: Prepare or verify persistent tunnel identity
+  ansible.builtin.script:
+    executable: /usr/bin/python3
+    cmd: >-
+      {{ playbook_dir }}/../__frp/identity.py prepare {{ component }} {{ project }}
+      {{ frp_instance }} {{ frp_reference }} {{ 'restore' if frp_restore | default(false) else 'deploy' }}
+  register: enrollment
+  changed_when: (enrollment.stdout | from_json).changed
+  no_log: true
+  diff: false
+- name: Install identity and runtime helpers
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/../__frp/{{ item }}'
+    dest: '{{ project }}/{{ item }}'
+    mode: '0600'
+  loop: [identity.py, runtime.py]
+- name: Enroll client with its declared gateway
+  when: component == 'frpc'
+  block:
+    - name: Verify client key and issue a certificate only when required
+      ansible.builtin.command:
+        cmd: >-
+          python3 /opt/infrahub/{{ frp_server.service }}/identity.py authorize frps
+          /opt/infrahub/{{ frp_server.service }}/data/identity.json {{ frp_instance }}
+        stdin: '{{ hostvars[inventory_hostname].enrollment.stdout }}'
+      delegate_to: '{{ frp_server.target | default(inventory_hostname) }}'
+      throttle: 1
+      register: authorization
+      changed_when: (authorization.stdout | from_json).changed
+      no_log: true
+      diff: false
+    - name: Confirm gateway trust and persist the signed client identity
+      ansible.builtin.command:
+        cmd: >-
+          python3 {{ project }}/identity.py accept frpc {{ project }}/data/identity.json
+          {{ frp_instance }} {{ frp_reference }}
+        stdin: '{{ authorization.stdout }}'
+      register: accepted
+      changed_when: (accepted.stdout | from_json).changed
+      no_log: true
+      diff: false
+- name: Materialize least-privilege runtime files
+  ansible.builtin.command:
+    cmd: python3 {{ project }}/runtime.py {{ component }}
+    stdin: >-
+      {{ {'config': infrahub_config, 'server':
+          {'server_addr': frp_server_address, 'bind_port': frp_server.config.bind_port}
+          if component == 'frpc' else {}} | to_json }}
+  register: runtime_files
+  changed_when: (runtime_files.stdout | from_json).changed
+  no_log: true
+  diff: false
+- name: Install the declared Compose service
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/compose.yml'
+    dest: '{{ project }}/compose.yml'
+    mode: '0600'
+- name: Bind the Compose project to its runtime revision
+  ansible.builtin.copy:
+    dest: '{{ project }}/.env'
+    mode: '0600'
+    content: |
+      COMPOSE_PROJECT_NAME={{ container }}
+      FRP_REVISION={{ (runtime_files.stdout | from_json).revision }}
+      FRP_HEALTH_PORT={{ infrahub_config.bind_port if component == 'frps' else infrahub_config.admin_port }}
+- name: Clear the restore marker once the managed project is complete
+  ansible.builtin.file:
+    path: '{{ project }}/.restore-target'
+    state: absent
+  when: frp_restore | default(false)
+- name: Verify native configuration before starting the tunnel
+  ansible.builtin.command:
+    cmd: docker compose run --rm --no-deps -T tunnel verify -c /etc/frp/config.json
+    chdir: '{{ project }}'
+  changed_when: false
+  no_log: true
+  diff: false
+- name: Apply the tunnel configuration
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait
+    chdir: '{{ project }}'
+  register: started
+  changed_when: "'Started' in started.stderr or 'Created' in started.stderr"
+- ansible.builtin.import_tasks: confirm.yml

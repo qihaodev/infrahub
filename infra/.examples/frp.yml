@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../.cache/schemas/infra.schema.json
+
+# 在 ssh_config 配置 vps-1、vps-2，仓库根目录运行 pnpm infra deploy。
+# 仅允许 vps-2 的 frpc 访问 vps-1 的 TCP 7000。转发方向：vps-1 回环端口 18080 → vps-2 回环端口 8080。
+# 若 vps-2 已有 HTTP 服务监听 8080，在 vps-1 运行 curl http://127.0.0.1:18080 验证。
+# 两端证书有效期为 365 天，备份时会提醒临期。请在各自到期前的最后 30 天内重新部署双方，先 frps 后 frpc。
+services: # 必填：声明服务；use 指定实现，本例两端的 use 和 config 均必填。
+  frps:
+    use: frps
+    config:
+      # server_addr: relay.example.com # 可选，frpc 连接的 IP 或域名；跨机默认取 frps 默认路由 IPv4，同机用 127.0.0.1。
+      bind_port: 7000 # 可选，默认 7000；frps 接收客户端连接的端口。
+      allow_ports: [18080] # 必填，允许的转发端口，至少一项；可用整数或范围字符串，如 '18080-18089'。
+
+  frpc:
+    use: frpc
+    config:
+      admin_port: 7400 # 可选，默认 7400；管理 API 仅监听 vps-2 回环地址，不可转发。
+      proxies: # 必填，至少一条 TCP 转发规则。除 local_port 可用 1～65535 外，其余端口限 1024～65535。
+        - name: web # 必填，规则名在本列表内唯一。
+          local_ip: 127.0.0.1 # 可选，默认 127.0.0.1；从 frpc 访问的目标 IP。
+          local_port: 8080 # 必填，目标服务的监听端口。
+          remote_port: 18080 # 必填，frps 仅在回环地址监听此端口，须在 allow_ports 内。
+
+targets: # 必填：按 SSH 别名部署实例。
+  vps-1: [frps]
+  vps-2:
+    - frpc:
+        server: frps@vps-1 # 必填：客户端连接的服务端，格式为 服务名@主机别名。

@@ -1,0 +1,8 @@
+project: /opt/infrahub/{{ infrahub_service }}
+container: infrahub-{{ infrahub_service }}
+store: /var/backups/infrahub/{{ infrahub_service }}
+beszel_instance: '{{ infrahub_service }}@{{ inventory_hostname }}'
+# PocketBase rejects an empty APP_URL even when no public site is configured.
+beszel_app_url: "{{ infrahub_config.app_url | default('http://127.0.0.1:' ~ infrahub_config.app_port) }}"
+beszel_hub: '{{ infrahub_dependencies.hub }}'
+beszel_reference: '{{ beszel_hub.service }}@{{ beszel_hub.target }}'

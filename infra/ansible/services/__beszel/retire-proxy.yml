@@ -1,0 +1,35 @@
+# The old Compose file may already have been replaced on retry. Never remove arbitrary orphans.
+- name: Find the obsolete proxy by its exact name and Compose ownership
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - --all
+      - --quiet
+      - --no-trunc
+      - '--filter=name=^/{{ container | regex_escape }}[.]{{ legacy_service }}$'
+      - '--filter=label=com.docker.compose.project={{ container }}'
+      - '--filter=label=com.docker.compose.project.working_dir={{ project }}'
+      - '--filter=label=com.docker.compose.service={{ legacy_service }}'
+  register: legacy_proxy
+  changed_when: false
+- name: Remove only the obsolete proxy by immutable ID
+  ansible.builtin.command:
+    argv: [docker, rm, --force, '{{ legacy_proxy.stdout }}']
+  when: not (inspect_only | default(false)) and legacy_proxy.stdout is match('^[0-9a-f]{64}$')
+- name: Refuse to proceed if the reserved proxy name has different ownership
+  ansible.builtin.command:
+    argv:
+      [
+        docker,
+        ps,
+        -aq,
+        --no-trunc,
+        --filter,
+        'name=^/{{ container | regex_escape }}[.]{{ legacy_service }}$',
+      ]
+  register: unexpected_proxy
+  changed_when: false
+  failed_when: >-
+    unexpected_proxy.rc != 0 or
+    unexpected_proxy.stdout != (legacy_proxy.stdout if inspect_only | default(false) else '')
