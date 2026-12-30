@@ -12,17 +12,13 @@ services:
       infrahub.frp.revision: ${FRP_REVISION:?}
     command: [-c, /etc/frp/config.json]
     healthcheck:
-      # The local API can respond before login; ready.py verifies the proxy registrations.
+      # BusyBox wget leaves ssl_client zombies under frpc. ready.py checks HTTPS and registrations.
       test:
-        - CMD
-        - env
-        - SSL_CERT_FILE=/etc/frp/admin.pem
-        - wget
-        - -qO
-        - /dev/null
-        - -Y
-        - 'off'
-        - https://127.0.0.1:${FRP_HEALTH_PORT:?}/healthz
+        - CMD-SHELL
+        - >-
+          netstat -lntp | awk -v port='${FRP_HEALTH_PORT:?}'
+          '$$4 == "127.0.0.1:" port && $$6 == "LISTEN" && $$7 == "1/frpc" { found = 1 }
+          END { exit !found }'
       interval: 30s
       timeout: 5s
       start_period: 15s
